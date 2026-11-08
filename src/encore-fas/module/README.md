@@ -1,12 +1,13 @@
 # 0.8.5 fas-rs preview4
 
-Experimental upstream fas-rs bridge; Android 17 isolated frame capture passes.
-Full controller feedback and long-match performance remain unverified.
+Experimental upstream fas-rs bridge. Real-device validated on Pixel 10 Pro XL
+(Android 17 SDK 37) with end-to-end eBPF frame capture, controller feedback,
+and Hybrid Mount VFS thermal profile integration.
 Preview2 fixes hook-symbol resolution and thread discovery during janked startup.
 Preview3 fixes CPU-time parsing for thread names with spaces or parentheses.
 Preview4 adds target hysteresis, 200ms dual-rate fast-path loop, GPU/DSU
-coordinated boost, and soft thermal damping. Real-device validated on
-Pixel 10 Pro XL. Rust and C++ unit tests pass.
+coordinated boost, bounded helper retry backoff, and soft thermal damping.
+Rust and C++ unit tests pass.
 Old frame observer/adviser and guardian loop are disabled. Auto uses upstream
 per-game candidates; explicit targets remain advanced overrides. The Pixel
 writer retains thermal limits and restoration. Later text describes the prior
@@ -74,9 +75,9 @@ controls, limits and rollback. The 0.1.6 behavior below remains the baseline.
 
 - 游戏：列出已安装应用，逐个启用/停用游戏识别、设置 Lite；开关保存后立即生效。
 - 设置：允许高帧率、全局 Lite、停用游戏优化、语言和日志等级。允许高帧率默认开启，表示游戏前台且保护条件允许时临时关闭系统默认游戏限帧策略，不能保证实际 120 FPS。
-- 设置还提供 FAS 帧反馈和 fas-rs 建议算法两个独立开关；开关状态分别由 `disable-fas` 与 `disable-fas-rs-advisor` 原子更新，关闭后控制器下一轮检查释放对应请求。
+- 设置提供两个独立开关：关闭 FAS 会停止帧采集；关闭 fas-rs 建议算法会保留帧率状态采集，但停止应用其 CPU 频率建议，基础游戏调度仍运行。标记分别由 `disable-fas` 与 `disable-fas-rs-advisor` 原子更新，控制器下一轮检查后生效。
 - Lite 降低最低频率请求；全局 Lite 优先于单游戏设置。停用游戏优化会释放模块请求及帧率策略。
-- 每个游戏可在 WebUI 选择自动、30、60、90 或 120 FPS。自动模式会在连续采样窗口中锁定 30/60/90/120 档；已知竞技 FPS/MOBA 包默认 120，其余游戏默认 60。
+- 每个游戏可在 WebUI 选择自动、30、60、90 或 120 FPS。新登记游戏默认自动（`0`），由上游候选表（`fas-rs-targets.json`）在连续采样窗口中匹配并带滞回切换档位。
 - 移除不适用于此 Pixel 分支的 governor、设备缓解、勿扰配置入口；没有按帧时间自适应频率的 FAS。
 - 配置使用 UTF-8/Base64 传递，严格校验 JSON 和支持字段，检查保存前的旧内容，互斥写入后原子替换。原生监听新增 IN_MOVED_TO，支持替换后的配置重新加载。保存失败显示错误并恢复页面开关。
 

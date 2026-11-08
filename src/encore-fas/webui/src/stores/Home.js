@@ -8,7 +8,7 @@ export const useHomeStore=defineStore('home',()=>{
   const kernelVersion=ref(''),chipsetName=ref('unknown'),androidSDK=ref('')
   const daemonStatusRaw=ref('loading'),daemonError=ref(''),logoImage=ref('./encore_sleeping.avif')
   const packageName=ref(''),foregroundPackage=ref(''),gameActive=ref(false),batteryC=ref(null)
-  const defaultDisabled=ref(false),paused=ref(false),fasDisabled=ref(false),fasAdvisorDisabled=ref(false),fasLevel=ref(0),nodes=ref([])
+  const defaultDisabled=ref(false),paused=ref(false),fasDisabled=ref(false),fasAdvisorDisabled=ref(false),fasReady=ref(false),fasLevel=ref(0),thermalStatus=ref('unverified'),nodes=ref([])
   let timer=null,busy=false,initialized=false
   async function snapshot(){
     if(busy||document.hidden)return;busy=true
@@ -31,7 +31,9 @@ export const useHomeStore=defineStore('home',()=>{
       defaultDisabled.value=['true','1'].includes(fields.default_fps_disabled);paused.value=fields.pause==='1'
       fasDisabled.value=fields.fas_disabled==='1'
       fasAdvisorDisabled.value=fields.fas_advisor_disabled==='1'
+      fasReady.value=fields.fas_ready==='1'
       fasLevel.value=Number(fields.fas_level||fields.FAS_LEVEL||0)
+      thermalStatus.value=['active','quarantined','disabled','unverified'].includes(fields.thermal_status)?fields.thermal_status:'unverified'
       nodes.value=[['CPU_0','CPU 0–1',1000],['CPU_2','CPU 2–4',1000],['CPU_5','CPU 5–6',1000],['CPU_7','CPU 7',1000],
         ['34f00000.gpu0','GPU',1e6],['200c0780.dsufreq','DSU',1e6],['irm_gmc_freq','IRM GMC',1e6]]
         .map(([key,name,unit])=>({name,values:(fields[key]||'').split(',').map(v=>Number.isFinite(Number(v))?Math.round(Number(v)/unit):'—')}))
@@ -52,6 +54,6 @@ export const useHomeStore=defineStore('home',()=>{
     await snapshot();stopProfileMonitoring();timer=setInterval(snapshot,3000)
   }
   return{daemonPidRaw,moduleVersion,currentProfileRaw,kernelVersion,chipsetName,androidSDK,daemonStatusRaw,daemonError,logoImage,
-    packageName,foregroundPackage,gameActive,batteryC,defaultDisabled,paused,fasDisabled,fasAdvisorDisabled,fasLevel,nodes,initializeData,getServiceState:snapshot,getCurrentProfile:snapshot,
+    packageName,foregroundPackage,gameActive,batteryC,defaultDisabled,paused,fasDisabled,fasAdvisorDisabled,fasReady,fasLevel,thermalStatus,nodes,initializeData,getServiceState:snapshot,getCurrentProfile:snapshot,
     stopProfileMonitoring,stopDaemonMonitoring:stopProfileMonitoring}
 })

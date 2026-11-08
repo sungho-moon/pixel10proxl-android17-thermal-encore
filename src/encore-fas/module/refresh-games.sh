@@ -6,7 +6,6 @@ MODDIR=${0%/*}
 C=/data/adb/.config/encore_pixel_cp41
 LIST="$C/gamelist.json"
 SOURCE="$MODDIR/gamelist.txt"
-PRESETS="$MODDIR/fps-presets.conf"
 LOG="$C/games-refresh.log"
 
 log() { printf '%s %s\n' "$(date +%s)" "$*" >> "$LOG"; }

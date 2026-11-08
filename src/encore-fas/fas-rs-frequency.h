@@ -9,3 +9,12 @@ inline long pixel_quantize_floor(std::vector<long> choices, long requested, long
     auto at = std::lower_bound(choices.begin(), choices.end(), requested);
     return at == choices.end() ? choices.back() : *at;
 }
+inline int pixel_frequency_boost_level(long requested, long baseline, long maximum) {
+    if (requested <= baseline || maximum <= baseline) return 0;
+    long step = (maximum - baseline) / 3;
+    if (step <= 0) step = 1;
+    if (requested >= maximum) return 3;
+    if (requested >= baseline + 2 * step) return 2;
+    if (requested >= baseline + step) return 1;
+    return 0;
+}

@@ -10,6 +10,8 @@ echo STATUS_END
 # -1 means unavailable (for example, an older native controller).
 FAS_LEVEL=$(printf '%s\n' "$STATUS" | sed -n 's/.*[[:space:]]FAS_LEVEL=\([0-9][0-9]*\)\([[:space:]].*\)\{0,1\}$/\1/p' | head -n 1)
 case "$FAS_LEVEL" in 0|1|2|3) ;; *) FAS_LEVEL=-1;; esac
+FAS_READY=$(printf '%s\n' "$STATUS" | sed -n 's/.*[[:space:]]FAS_READY=\([01]\)\([[:space:]].*\)\{0,1\}$/\1/p' | head -n 1)
+case "$FAS_READY" in 0|1) ;; *) FAS_READY=0;; esac
 FOREGROUND_PACKAGE=$(printf '%s\n' "$STATUS" | sed -n 's/.*[[:space:]]package=\([^[:space:]]*\).*/\1/p' | head -n 1)
 GAME_ACTIVE=0
 case "$STATUS" in GAME\ *|GAME_LITE\ *) GAME_ACTIVE=1;; esac
@@ -30,9 +32,9 @@ for f in controller.pid brain.pid; do
 done
 [ "$AGE" -ge 0 ] && [ "$AGE" -le 8 ] || OK=0
 printf 'process_ok=%s\nheartbeat_age=%s\n' "$OK" "$AGE"
-[ "$OK" = 1 ] || { GAME_ACTIVE=0; FAS_LEVEL=-1; FOREGROUND_PACKAGE=; }
+[ "$OK" = 1 ] || { GAME_ACTIVE=0; FAS_LEVEL=-1; FAS_READY=0; FOREGROUND_PACKAGE=; }
 printf 'foreground_package=%s\ngame_active=%s\n' "$FOREGROUND_PACKAGE" "$GAME_ACTIVE"
-printf 'FAS_LEVEL=%s\nfas_level=%s\n' "$FAS_LEVEL" "$FAS_LEVEL"
+printf 'FAS_LEVEL=%s\nfas_level=%s\nFAS_READY=%s\nfas_ready=%s\n' "$FAS_LEVEL" "$FAS_LEVEL" "$FAS_READY" "$FAS_READY"
 for flag in pause disable-high-fps; do
  if [ -f "$C/$flag" ]; then printf '%s=1\n' "$flag"; else printf '%s=0\n' "$flag"; fi
 done

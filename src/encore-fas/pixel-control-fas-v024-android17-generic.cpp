@@ -357,12 +357,7 @@ public:
             if (request == upstream->end()) continue;
             long req = request->second;
             if (req > n.full && n.boost > n.full) {
-                long step = (n.boost - n.full) / 3;
-                if (step <= 0) step = 1;
-                int node_level = 0;
-                if (req >= n.boost) node_level = 3;
-                else if (req >= n.full + 2 * step) node_level = 2;
-                else if (req >= n.full + step) node_level = 1;
+                int node_level = pixel_frequency_boost_level(req, n.full, n.boost);
                 max_level = std::max(max_level, node_level);
             }
         }
@@ -402,8 +397,8 @@ public:
             long want = clamp_floor(n, requested, ceiling);
             // Dynamic clamping: keep a valid floor at the thermal ceiling
             // instead of releasing to zero when Thermal HAL derates.
-            if (want != requested) log("CLAMP " + n.path + " requested=" + std::to_string(requested) + " ceiling=" + std::to_string(ceiling) + " target=" + std::to_string(want));
             if (cur == want) continue;
+            if (want != requested) log("CLAMP " + n.path + " requested=" + std::to_string(requested) + " ceiling=" + std::to_string(ceiling) + " target=" + std::to_string(want));
             n.prior = cur;
             n.last = want; n.active = true;
             if (!save()) { restore(); return false; }
@@ -779,14 +774,16 @@ int main(int argc, char** argv) {
         bool reduced = lite || temp >= 420;
         bool fas_eligible = !observe && game && !reduced && temp < 420 && capacity >= 20
             && access((cfg + "/disable-fas").c_str(), F_OK) != 0;
-        int frame_level = frame_observer.sample(sc.pid, fas_eligible, sc.package, requests.cpu_boost_span_khz());
+        int fas_ready = frame_observer.sample(sc.pid, fas_eligible, sc.package, requests.cpu_boost_span_khz());
         thermal_cap_state = smooth_thermal_cap(thermal_cap_state, temp);
         int thermal_cap = thermal_cap_state;
-        int derived_boost = requests.derived_boost(&frame_observer.cpu_requests());
-        int frame_boost = std::min(std::max(frame_level, derived_boost), thermal_cap);
+        bool advisor_disabled = access((cfg + "/disable-fas-rs-advisor").c_str(), F_OK) == 0;
+        const auto* upstream = advisor_disabled ? nullptr : &frame_observer.cpu_requests();
+        int derived_boost = requests.derived_boost(upstream);
+        int frame_boost = std::min(derived_boost, thermal_cap);
         std::string state = observe ? "OBSERVE" : "RESTORED";
         if (game) state = observe ? (reduced ? "OBSERVE_LITE" : "OBSERVE_GAME") : (reduced ? "GAME_LITE" : "GAME");
-        std::ostringstream report; report << state << " package=" << sc.package << " request=" << mode << " temp=" << temp << " capacity=" << capacity << " pid=" << pid << " FAS_LEVEL=" << frame_boost;
+        std::ostringstream report; report << state << " package=" << sc.package << " request=" << mode << " temp=" << temp << " capacity=" << capacity << " pid=" << pid << " FAS_READY=" << fas_ready << " FAS_ADVISOR_DISABLED=" << advisor_disabled << " FAS_LEVEL=" << frame_boost;
         if (frame_observer.target_fps() > 0) {
             report << " target=" << frame_observer.target_fps() << " fps=" << (frame_observer.milli_fps() / 1000.0);
         }
@@ -794,7 +791,7 @@ int main(int argc, char** argv) {
         atomicfile(cfg + "/status", report.str());
         if (state + sc.package != previous) { log(report.str()); previous = state + sc.package; }
         if (!observe) {
-            bool frequency_ok = game ? requests.apply(reduced, frame_boost, &frame_observer.cpu_requests(), thermal_cap) : requests.restore();
+            bool frequency_ok = game ? requests.apply(reduced, frame_boost, upstream, thermal_cap) : requests.restore();
             // An opt-out file immediately restores the original frame policy.
             bool high_fps = game && frequency_ok && access((cfg + "/disable-high-fps").c_str(), F_OK) != 0;
             bool frame_ok = high_fps ? frame_policy.apply() : frame_policy.restore();

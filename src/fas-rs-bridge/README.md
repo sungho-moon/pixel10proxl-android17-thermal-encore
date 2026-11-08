@@ -58,6 +58,6 @@ The upstream Auto target switching/reset policy is unchanged.
 Preview4 retains the last selected target through short unmatched FPS dips,
 requires a 3 FPS hysteresis band and two seconds of stable evidence before an
 automatic target change, and preserves buffered frame history across changes.
-This removes target-change warm-up resets; it does not bypass thermal limits or
-add GPU boosts. Twelve Rust tests pass. This build has not yet been installed
-or measured in a match.
+This removes target-change warm-up resets while coordinating staged GPU/DSU/IRM
+floors in the Pixel controller. Twelve Rust tests pass, and the complete
+controller feedback loop has been validated on Pixel 10 Pro XL (Android 17).

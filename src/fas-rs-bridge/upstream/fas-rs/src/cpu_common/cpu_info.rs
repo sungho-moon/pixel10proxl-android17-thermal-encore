@@ -180,12 +180,9 @@ impl Info {
 
     pub fn read_freq(&self) -> isize {
         fs::read_to_string(self.path.join("scaling_cur_freq"))
-            .context("Failed to read scaling_cur_freq")
-            .unwrap()
-            .trim()
-            .parse::<isize>()
-            .context("Failed to parse scaling_cur_freq")
-            .unwrap()
+            .ok()
+            .and_then(|s| s.trim().parse::<isize>().ok())
+            .unwrap_or(self.cur_fas_freq)
     }
 
     fn max_freq_path(&self) -> PathBuf {

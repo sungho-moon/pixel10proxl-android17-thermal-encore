@@ -44,6 +44,10 @@ cp -fp "$source" "$target.new" && chmod 0644 "$target.new" && mv -f "$target.new
   pgt_quarantine "$MODDIR" materialization_failed
   exit 0
 }
+chcon u:object_r:vendor_configs_file:s0 "$MODDIR/system/vendor/etc" "$target" 2>/dev/null || true
+if [ -x /data/adb/modules/hybrid_mount/hybrid-mount ] && [ -f /data/adb/hybrid-mount/config.toml ] && ! grep -q '^\[rules\.encore_pixel_cp41\]' /data/adb/hybrid-mount/config.toml 2>/dev/null; then
+  /data/adb/modules/hybrid_mount/hybrid-mount save-config --payload 7b2272756c6573223a7b22656e636f72655f706978656c5f63703431223a7b2264656661756c745f6d6f6465223a22766673222c227061746873223a7b7d7d7d7d >/dev/null 2>&1 || true
+fi
 printf '%s\n' "$mode" > "$MODDIR/state/applied-mode"
 printf '%s\n' "$(cat /proc/sys/kernel/random/boot_id)" > "$MODDIR/state/pending-boot"
 pgt_log "$MODDIR" "prepared=$mode config=$CONFIG_NAME"
