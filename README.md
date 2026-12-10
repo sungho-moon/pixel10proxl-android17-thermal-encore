@@ -1,19 +1,19 @@
-# Pixel Tensor Android 17 游戏调度与自动温控
+# Pixel Tensor Android 17 / 18 游戏调度与自动温控
 
-面向 Pixel Tensor 系列 Android 17 SDK 37 的 KernelSU 模块项目。
+面向 Pixel Tensor 系列（Android 17 SDK 37 / Android 18 SDK 38）的 KernelSU 集成游戏调度与自动温控模块项目。
 
-## 项目内容
+- **最新版本**：[v0.9.0-preview1](https://github.com/sungho-moon/pixel10proxl-android17-thermal-encore/releases/tag/v0.9.0-preview1)（Pre-release）
+- **实机验证**：Pixel 10 Pro XL（Android 17 SDK 37 & Android 18 Beta 1 DP21）
 
-- **Encore 调度器**：CPU、GPU、DSU、IRM 频率请求、游戏前台识别、退出恢复和高帧率策略。
-- **FAS-rs 风格帧反馈**：从当前 `libgui.so` 的 ELF 符号表解析帧探针偏移；解析失败时保留基础调度。
-- **自动温控配置**：自动发现 Thermal JSON，生成游戏配置；结构或目标频率不匹配时自动隔离。
-- **WebUI**：支持 ReSukiSU/KernelSU 的游戏列表、Lite 模式、高帧率开关、状态和频率投票查看。
-- **固定游戏列表**：使用 Encore 上游公开游戏列表，安装模块时只登记设备已安装的匹配游戏。
-- **安装事件刷新**：通过 Android `/data/app` 的 inotify 安装事件刷新已安装匹配项，不常驻扫描前台应用。
-- **原生线程采样**：原生 C 工具直接读取 procfs，取代遍历线程时的 Shell fork/exec。
-- **线程范围收敛**：只对固定列表中的前台游戏动态采样 CPU 周期最高的 4 个线程，并每 3 秒刷新候选；线程不再依赖名称识别，也不叠加整组同名工作线程。
-- **游戏帧率预设**：已知竞技 FPS/MOBA 游戏预设 120 FPS，其余游戏预设 60 FPS，WebUI 支持自动、30/60/90/120 五档。
-- **平滑帧反馈**：高档试探收益不足时退至轻量 level 1，不再直接清零；严重掉帧可提前退出冷却，全局频率降档增加连续窗口迟滞。
+## 核心特性
+
+- **Encore 四域原生投票调度**：仅通过 Tensor 原生 `vote_manager/debug_min_freq` 控制 CPU（4 簇）、GPU、DSU、IRM 频率下限，配 journal 崩溃恢复、外部写入者让权（YIELD）和退出自动恢复，并支持临时解除系统默认游戏帧率限制。
+- **eBPF 帧感知反馈（`fas-rs` v4.9.1 + `frame-analyzer`）**：动态解析当前 `libgui.so` ELF 导出符号（无需硬编码偏移，已适配 Android 17 `0x106ce0` 与 Android 18 Beta 1 `0x16fe10`）；支持 `poll()` 事件驱动 + 30ms Jank 即时唤醒、自动目标帧率滞回与 3 秒切小窗宽限期。
+- **轻量级关键线程护航（`ThreadEscort`）**：通过 `SYS_sched_setattr` 仅对前台游戏最活跃的 Top 3 热点线程施加 `uclamp.min`（`256/384/512`），并自动回收派生子线程继承的 `uclamp.min`，不碰频率节点、退出 100% 恢复。
+- **GPU 独立负载感知 + 稳态柔性压频（`SoftUclampCap`）**：结合 GPU 实时频点独立调节 GPU 提频档位；帧率持续锁满且温度 ≥ 37°C 时柔性限制 `top-app/cpu.uclamp.max = 85`，遇掉帧或外部写入立即解除。
+- **自动温控与 Metamodule 自适应**：按系统指纹自动发现并校验唯一 `thermal_info_config*.json`，支持 fail-closed 安全隔离；自动适配 Hybrid Mount `magic` 模式并在补装 KernelSU Metamodule 重启后自动解除隔离。
+- **全功能 WebUI**：支持 ReSukiSU / KernelSU 查看实时 FPS、频率投票、温控状态与最近对局记录，提供温控档位切换（放宽 / 原厂）、单游戏 `fas-rs` 性能模式、自定义 Auto 候选帧率、关键线程护航/稳态压频开关与一键导出诊断日志。
+- **低功耗日常待机**：息屏跳过 `dumpsys activity`，非游戏态 7 项频率投票归零且卸载 eBPF；支持 `/data/app` inotify 去抖事件自动登记新装游戏、对局遥测 `match-history.jsonl` 与日志自动轮转。
 
 ## 本地实验分支
 
@@ -70,24 +70,25 @@
 
 基础调度检查以下条件：
 
-1. Android SDK 必须是 `37`；
+1. Android SDK 为 `37` 或 `38`（Android 17 / Android 18）；
 2. 当前设备为 arm64，且 CPU、GPU 或其他频率域必须通过运行时能力检查；
 3. Thermal JSON 必须通过本机 schema 检查。
 
-集成温控使用 v1.7.2-soc-smooth 的参数，按完整系统指纹重新建立 stock 缓存，自动发现唯一的 `thermal_info_config*.json`，并校验虚拟皮肤传感器和冷却设备。SOC 第 4/5 档采用有效离散频率平滑降级，SOC-EXTREME 的阈值与 Ceiling 保持原厂。未知结构会隔离温控 overlay，调度继续运行；若开机后才发现校验失败，温控恢复原厂需要下次重启。
+集成温控使用 v1.7.2-soc-smooth 的参数（非关键 CPU 皮肤传感器空闲轮询放宽至 10 秒，SOC/EXTREME 保持 5 秒快速响应），按完整系统指纹重新建立 stock 缓存，自动发现唯一的 `thermal_info_config*.json`，并校验虚拟皮肤传感器和冷却设备。SOC 第 4/5 档采用有效离散频率平滑降级，SOC-EXTREME 的阈值与 Ceiling 保持原厂。未知结构会隔离温控 overlay，调度继续运行；若开机后才发现校验失败，温控恢复原厂需要下次重启。
 
 ## 目录结构
 
-- `src/encore-fas/`：调度器源码、模块目录和打包脚本。
-- `src/thermal-auto/`：RapidJSON 温控配置生成器、模块目录和构建脚本。
+- `src/encore-fas/`：主调度控制器（C++）、WebUI（Vue + Vite）、KernelSU 模块脚本与打包测试脚本。
+- `src/fas-rs-bridge/`：基于上游 `fas-rs` v4.9.1 与 `frame-analyzer` eBPF 的 Rust 帧采集桥接器。
+- `src/thermal-auto/`：RapidJSON 温控配置生成器、独立温控模块目录和构建脚本。
 - [GitHub Releases](https://github.com/sungho-moon/pixel10proxl-android17-thermal-encore/releases)：集成调度与温控的可安装模块 ZIP 发布页面。
 - `docs/`：兼容性、安装和回滚说明。
 
 ## 安装前须知
 
-请先停用其他会写入相同 `debug_min_freq`、uclamp 或温控 JSON 的模块。集成包同时负责 Encore 调度和 Thermal JSON 温控，避免与独立温控或调度模块叠加。
-
-当前实机验证设备为 Pixel 10 Pro XL、Android 17 SDK 37。Pixel 10 全系可按“运行时能力校验”方式尝试安装；其他变体仍需分别确认 CPU policy、GPU/DSU/IRM devfreq 节点和 Thermal JSON 冷却设备是否存在。`libgui.so` 符号解析失败只停用 FAS 帧探针，不影响基础调度；频率或温控能力不匹配时会安全停用对应后端，不写入未经校验的节点。集成包仍需安装后的开机验证。
+- 请先停用其他会写入相同 `debug_min_freq`、uclamp 或温控 JSON 的模块。集成包同时负责 Encore 调度和 Thermal JSON 温控，避免与独立温控或调度模块叠加。
+- **KernelSU / ReSukiSU Metamodule 说明**：新版 KernelSU 需要安装一个挂载元模块（如 `meta-overlayfs` 或 `hybrid_mount`）才能挂载放宽温控配置。若暂未安装，调度与 eBPF 帧反馈仍可正常运行，温控会自动安全隔离；补装 Metamodule 并重启后会自动解除隔离并激活。
+- 当前实机验证设备为 Pixel 10 Pro XL（Android 17 SDK 37 与 Android 18 Beta 1 DP21）。Pixel 10 全系可按“运行时能力校验”方式尝试安装；其他变体仍需分别确认 CPU policy、GPU/DSU/IRM devfreq 节点和 Thermal JSON 冷却设备是否存在。`libgui.so` 符号解析失败只停用 FAS 帧探针，不影响基础调度；频率或温控能力不匹配时会安全停用对应后端，不写入未经校验的节点。
 
 详细步骤见 [兼容性与安装说明](docs/兼容性与安装.md)。
 
