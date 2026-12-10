@@ -1,5 +1,7 @@
 # Pixel Tensor Android 17 / 18 游戏调度与自动温控
 
+**简体中文** | [English](README.en.md)
+
 面向 Pixel Tensor 系列（Android 17 SDK 37 / Android 18 SDK 38）的 KernelSU 集成游戏调度与自动温控模块项目。
 
 - **最新版本**：[v0.9.0-preview1](https://github.com/sungho-moon/pixel10proxl-android17-thermal-encore/releases/tag/v0.9.0-preview1)（Pre-release）
@@ -15,9 +17,9 @@
 - **全功能 WebUI**：支持 ReSukiSU / KernelSU 查看实时 FPS、频率投票、温控状态与最近对局记录，提供温控档位切换（放宽 / 原厂）、单游戏 `fas-rs` 性能模式、自定义 Auto 候选帧率、关键线程护航/稳态压频开关与一键导出诊断日志。
 - **低功耗日常待机**：息屏跳过 `dumpsys activity`，非游戏态 7 项频率投票归零且卸载 eBPF；支持 `/data/app` inotify 去抖事件自动登记新装游戏、对局遥测 `match-history.jsonl` 与日志自动轮转。
 
-## 本地实验分支
+## 当前版本（`main`）
 
-`experiment/fas-rs-backend` 当前为 `0.9.0-preview1`（已通过 Pixel 10 Pro XL Android 17 SDK 37 与 Android 18 Beta 1 DP21 实机验证）：
+`main` 分支当前为 `0.9.0-preview1`（已通过 Pixel 10 Pro XL Android 17 SDK 37 与 Android 18 Beta 1 DP21 实机验证）：
 
 - **Android 17 / 18（SDK 37 & 38）前瞻兼容**：模块安装、温控校验与原生控制器均已支持 SDK 37/38；`libgui.so` 动态 ELF 符号解析实机适配 Android 18 Beta 1 新偏移（`0x16fe10`）。
 - **事件驱动 `poll()` + 30ms Jank 即时唤醒**：`pixel-fas-rs-bridge` 检测到掉帧 Jank 时立刻向管道冲刷快照，`pixel-control` 通过 `poll(pipefd)` 毫秒级唤醒调频；稳态保持 200ms 节流，兼顾响应与功耗。
