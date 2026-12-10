@@ -10,12 +10,27 @@ if [ -r "$MODDIR/state/config.env" ]; then
   . "$MODDIR/state/config.env"
   if [ "${BUILD_FINGERPRINT:-}" != "$(getprop ro.build.fingerprint)" ]; then
     rm -f "$MODDIR/state/config.env" "$MODDIR/state/runtime.env" \
-      "$MODDIR/state/applied-mode" "$MODDIR/system/vendor/etc"/thermal_info_config*.json \
-      "$C/thermal-disabled"
+      "$MODDIR/state/applied-mode" "$MODDIR/state/blocked-reason" \
+      "$MODDIR/system/vendor/etc"/thermal_info_config*.json \
+      "$C/thermal-disabled" "$C/thermal-quarantined"
   fi
 fi
 if [ -e "$MODDIR/disable" ] || [ -e "$MODDIR/remove" ]; then
   exit 0
+fi
+# Auto-recover from mount-prerequisite quarantines once a KernelSU metamodule
+# is installed, while keeping fail-closed behavior for real verification errors.
+if [ -e "$C/thermal-disabled" ]; then
+  _blocked=$(cat "$MODDIR/state/blocked-reason" 2>/dev/null)
+  [ -n "$_blocked" ] || _blocked=$(sed -n 's/^quarantined=//p' "$C/thermal-quarantined" 2>/dev/null | head -n 1)
+  case "$_blocked" in
+    thermal_mount_missing:no_metamodule:*|thermal_mount_skipped:hybrid_mount_vfs:*)
+      if [ -e /data/adb/metamodule ]; then
+        rm -f "$C/thermal-disabled" "$C/thermal-quarantined" "$MODDIR/state/blocked-reason"
+        pgt_log "$MODDIR" "thermal_auto_recovered=metamodule_ready prev=$_blocked"
+      fi
+      ;;
+  esac
 fi
 [ -e "$C/thermal-disabled" ] && exit 0
 [ -r "$MODDIR/state/config.env" ] || sh "$MODDIR/tools/discover.sh" "$MODDIR"
@@ -45,8 +60,25 @@ cp -fp "$source" "$target.new" && chmod 0644 "$target.new" && mv -f "$target.new
   exit 0
 }
 chcon u:object_r:vendor_configs_file:s0 "$MODDIR/system/vendor/etc" "$target" 2>/dev/null || true
-if [ -x /data/adb/modules/hybrid_mount/hybrid-mount ] && [ -f /data/adb/hybrid-mount/config.toml ] && ! grep -q '^\[rules\.encore_pixel_cp41\]' /data/adb/hybrid-mount/config.toml 2>/dev/null; then
-  /data/adb/modules/hybrid_mount/hybrid-mount save-config --payload 7b2272756c6573223a7b22656e636f72655f706978656c5f63703431223a7b2264656661756c745f6d6f6465223a22766673222c227061746873223a7b7d7d7d7d >/dev/null 2>&1 || true
+if [ -x /data/adb/modules/hybrid_mount/hybrid-mount ] && [ -f /data/adb/hybrid-mount/config.toml ]; then
+  _hm_vfs=0
+  if [ -f /data/adb/hybrid-mount/run/state.json ] && grep -q '"vfs_provider":"' /data/adb/hybrid-mount/run/state.json 2>/dev/null; then
+    _hm_vfs=1
+  fi
+  _hm_cur=$(awk '
+    /^\[rules\.encore_pixel_cp41\]/ { in_sec=1; next }
+    /^\[/ { in_sec=0 }
+    in_sec && /^[[:space:]]*default_mode[[:space:]]*=/ {
+      gsub(/.*=[[:space:]]*"|".*/, ""); print; exit
+    }
+  ' /data/adb/hybrid-mount/config.toml 2>/dev/null)
+  if [ "$_hm_vfs" = 1 ]; then
+    if [ -z "$_hm_cur" ]; then
+      /data/adb/modules/hybrid_mount/hybrid-mount save-config --payload 7b2272756c6573223a7b22656e636f72655f706978656c5f63703431223a7b2264656661756c745f6d6f6465223a22766673222c227061746873223a7b7d7d7d7d >/dev/null 2>&1 || true
+    fi
+  elif [ -z "$_hm_cur" ] || [ "$_hm_cur" = "vfs" ]; then
+    /data/adb/modules/hybrid_mount/hybrid-mount save-config --payload 7b2272756c6573223a7b22656e636f72655f706978656c5f63703431223a7b2264656661756c745f6d6f6465223a226d61676963222c227061746873223a7b7d7d7d7d >/dev/null 2>&1 || true
+  fi
 fi
 printf '%s\n' "$mode" > "$MODDIR/state/applied-mode"
 printf '%s\n' "$(cat /proc/sys/kernel/random/boot_id)" > "$MODDIR/state/pending-boot"

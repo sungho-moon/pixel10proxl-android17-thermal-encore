@@ -104,7 +104,7 @@ export async function writeFile(filePath, content, expectedContent) {
  */
 export async function writeMarker(marker, disabled) {
   if (!isKSUWebUI()) throw new Error('Not running on KSU WebUI')
-  if (!['disable-fas', 'disable-fas-rs-advisor'].includes(marker)) {
+  if (!['disable-fas', 'disable-fas-rs-advisor', 'disable-thread-escort', 'disable-uclamp-cap'].includes(marker)) {
     throw new Error('Unsupported marker')
   }
   const state = disabled ? '1' : '0'
@@ -114,6 +114,46 @@ export async function writeMarker(marker, disabled) {
   if (result.errno !== 0) throw new Error(result.stderr || 'Marker write failed')
   const exists = await fileExists(`/data/adb/.config/encore_pixel_cp41/${marker}`)
   if (exists !== disabled) throw new Error('Marker write did not take effect')
+}
+
+export async function setThermalMode(mode) {
+  if (!isKSUWebUI()) throw new Error('Not running on KSU WebUI')
+  if (!['game', 'stock'].includes(mode)) throw new Error('Unsupported thermal mode')
+  const result = await exec(`sh /data/adb/modules/encore_pixel_cp41/ui-write.sh thermal ${mode}`)
+  if (result.errno !== 0) throw new Error(result.stderr || 'Thermal mode update failed')
+}
+
+export async function writeFasMode(packageName, mode) {
+  if (!isKSUWebUI()) throw new Error('Not running on KSU WebUI')
+  if (!/^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(packageName || '')) throw new Error('Invalid package name')
+  if (!['powersave', 'balance', 'performance'].includes(mode)) throw new Error('Unsupported fas mode')
+  const result = await exec(
+    `sh /data/adb/modules/encore_pixel_cp41/ui-write.sh fas-mode '${packageName}' '${mode}'`,
+  )
+  if (result.errno !== 0) throw new Error(result.stderr || 'FAS mode write failed')
+}
+
+export async function writeFasTargets(packageName, rates) {
+  if (!isKSUWebUI()) throw new Error('Not running on KSU WebUI')
+  if (!/^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(packageName || '')) throw new Error('Invalid package name')
+  const payload = Array.isArray(rates) && rates.length ? rates.join(',') : 'clear'
+  const result = await exec(
+    `sh /data/adb/modules/encore_pixel_cp41/ui-write.sh targets '${packageName}' '${payload}'`,
+  )
+  if (result.errno !== 0) throw new Error(result.stderr || 'Targets write failed')
+}
+
+export async function exportDiagnostics() {
+  if (!isKSUWebUI()) throw new Error('Not running on KSU WebUI')
+  const result = await exec('sh /data/adb/modules/encore_pixel_cp41/ui-write.sh export-log')
+  if (result.errno !== 0) throw new Error(result.stderr || 'Log export failed')
+  return result.stdout.trim()
+}
+
+export async function rebootDevice() {
+  if (!isKSUWebUI()) throw new Error('Not running on KSU WebUI')
+  const result = await exec('/system/bin/svc power reboot')
+  if (result.errno !== 0) throw new Error(result.stderr || 'Reboot failed')
 }
 
 /**

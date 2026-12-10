@@ -10,6 +10,20 @@ inline uint64_t process_birth(int pid) {
     for (int i = 0; i < 19; ++i) if (!(fields >> value)) return 0;
     uint64_t start = 0; fields >> start; return start;
 }
+// Optional per-game mode: "<package> powersave|balance|performance" lines in
+// fas-modes.conf. Mapped to the upstream margin (FPS below target tolerated).
+inline std::string fas_margin(const std::string& package) {
+    std::istringstream lines(readstr(mod_config_dir() + "/fas-modes.conf"));
+    std::string line;
+    while (std::getline(lines, line)) {
+        std::istringstream f(line); std::string pkg, mode;
+        if (!(f >> pkg >> mode) || pkg[0] == '#' || pkg != package) continue;
+        if (mode == "powersave") return "3.0";
+        if (mode == "performance") return "0.0";
+        return "1.0";
+    }
+    return "1.0";
+}
 class FrameObserver {
     int pipefd = -1, game_pid = 0, helper = -1, user_target = 0;
     int current_target = 0, current_milli_fps = 0;
@@ -57,12 +71,14 @@ class FrameObserver {
         int fds[2]; if (pipe2(fds, O_CLOEXEC) != 0) return false;
         user_target = configured_target(package);
         const std::string pid_text = std::to_string(pid), start_text = std::to_string(game_start), target_text = std::to_string(user_target);
+        const std::string margin_text = fas_margin(package);
         const pid_t parent = getpid();
         helper = fork();
         if (helper == 0) {
             prctl(PR_SET_PDEATHSIG, SIGKILL);
             if (getppid() != parent) _exit(127);
             close(fds[0]); dup2(fds[1], STDOUT_FILENO); close(fds[1]);
+            setenv("PIXEL_FAS_MARGIN", margin_text.c_str(), 1);
             execl(binary.c_str(), binary.c_str(), pid_text.c_str(), start_text.c_str(), package.c_str(), target_text.c_str(), nullptr);
             _exit(127);
         }
@@ -82,6 +98,7 @@ public:
     int target_fps() const { return current_target; }
     int milli_fps() const { return current_milli_fps; }
     bool ready() const { return data_ready; }
+    int wait_fd() const { return pipefd; }
     int sample(int pid, bool eligible, const std::string& package = "", long = 0) {
         if (!eligible || pid <= 0) { stop(); return 0; }
         if (game_pid && (game_pid != pid || birth(pid) != game_start || configured_target(package) != user_target)) stop();

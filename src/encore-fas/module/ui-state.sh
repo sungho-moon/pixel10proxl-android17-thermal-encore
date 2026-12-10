@@ -40,10 +40,19 @@ for flag in pause disable-high-fps; do
 done
 printf 'fas_disabled=%s\n' "$( [ -f "$C/disable-fas" ] && echo 1 || echo 0 )"
 printf 'fas_advisor_disabled=%s\n' "$( [ -f "$C/disable-fas-rs-advisor" ] && echo 1 || echo 0 )"
+printf 'thread_escort_disabled=%s\n' "$( [ -f "$C/disable-thread-escort" ] && echo 1 || echo 0 )"
+printf 'uclamp_cap_disabled=%s\n' "$( [ -f "$C/disable-uclamp-cap" ] && echo 1 || echo 0 )"
+printf 'top_app_uclamp_max=%s\n' "$(cat /dev/cpuctl/top-app/cpu.uclamp.max 2>/dev/null | head -n 1)"
 if [ -f "$C/thermal-disabled" ]; then printf 'thermal_status=disabled\n';
 elif [ -f "$C/thermal-quarantined" ]; then printf 'thermal_status=quarantined\n';
 elif [ -f "$M/state/runtime.env" ]; then printf 'thermal_status=active\n';
 else printf 'thermal_status=unverified\n'; fi
+printf 'thermal_reason=%s\n' "$(sed -n 's/^quarantined=//p' "$C/thermal-quarantined" 2>/dev/null | head -n 1)"
+printf 'thermal_mode=%s\n' "$(cat "$M/state/applied-mode" 2>/dev/null)"
+printf 'thermal_next=%s\n' "$(cat "$M/requested-mode" 2>/dev/null)"
+printf 'target_fps=%s\n' "$(printf '%s\n' "$STATUS" | sed -n 's/.*[[:space:]]target=\([0-9]*\).*/\1/p' | head -n 1)"
+printf 'fps=%s\n' "$(printf '%s\n' "$STATUS" | sed -n 's/.*[[:space:]]fps=\([0-9.]*\).*/\1/p' | head -n 1)"
+printf 'last_match=%s\n' "$(tail -n 1 "$C/match-history.jsonl" 2>/dev/null)"
 printf 'default_fps_disabled=%s\n' "$(getprop debug.graphics.game_default_frame_rate.disabled)"
 for id in 0 2 5 7; do
  D=/sys/devices/system/cpu/cpufreq/policy$id

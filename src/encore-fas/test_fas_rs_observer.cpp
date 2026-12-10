@@ -17,6 +17,7 @@ static std::string mod;
 static std::string readstr(const std::string& path) { std::ifstream f(path); std::ostringstream s; s << f.rdbuf(); return s.str(); }
 static int configured_target(const std::string&) { return 0; }
 static void log(const std::string& s) { fprintf(stderr, "%s\n", s.c_str()); }
+static std::string mod_config_dir() { return mod; }
 #include "fas-rs-observer.h"
 int main(int argc, char** argv) {
     if (argc == 5) {

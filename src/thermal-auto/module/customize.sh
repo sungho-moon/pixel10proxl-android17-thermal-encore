@@ -2,7 +2,7 @@
 SKIPUNZIP=0
 ui_print "Pixel Tensor Game Thermal 1.7.2 SOC Smooth"
 ui_print "Schema discovery will run after the complete module is extracted"
-[ "$(getprop ro.build.version.sdk)" = 37 ] || abort "Unsupported Android SDK"
+case "$(getprop ro.build.version.sdk)" in 37|38) ;; *) abort "Unsupported Android SDK" ;; esac
 capacity=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || echo 0)
 [ "$capacity" -ge 15 ] || abort "Charge battery to at least 15%"
 mkdir -p "$MODPATH/state" "$MODPATH/profiles" "$MODPATH/system/vendor/etc"

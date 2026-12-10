@@ -3,7 +3,7 @@
 pgt_sha() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
 pgt_reason() { printf 'PGT_FAIL=%s\n' "$1"; }
 pgt_platform() {
-  [ "$(getprop ro.build.version.sdk)" = "37" ] || { pgt_reason sdk_mismatch; return 1; }
+  case "$(getprop ro.build.version.sdk)" in 37|38) ;; *) pgt_reason sdk_mismatch; return 1 ;; esac
 }
 pgt_conflicts() {
   _active=$1; _updates=$2

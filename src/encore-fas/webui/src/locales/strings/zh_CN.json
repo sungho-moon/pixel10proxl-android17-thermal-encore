@@ -97,7 +97,12 @@
     "target_fps": "目标帧率",
     "target_fps_auto": "fas-rs 默认",
     "target_fps_description": "默认按游戏候选帧率由 fas-rs 匹配。可选固定目标应与游戏内设置一致。",
-    "advanced_fps": "高级：固定帧率覆盖"
+    "advanced_fps": "高级：固定帧率与性能模式",
+    "fas_mode": "fas-rs 性能模式",
+    "fas_mode_description": "调整掉帧判定容差：省电（较宽松）、均衡（默认）、性能（零容差积极提频）。",
+    "custom_targets": "自定义 Auto 候选帧率",
+    "custom_targets_description": "覆盖内置帧率档位表（仅在目标帧率为默认 Auto 时生效，无需重编模块）。",
+    "reset_default": "恢复默认"
   },
   "language_selection": {
     "title": "语言",
@@ -179,6 +184,10 @@
     "fas_desc": "使用上游 fas-rs 帧采集与 CPU 控制，通过 Pixel 频率投票执行。关闭后释放帧反馈请求。",
     "fas_rs_advisor": "fas-rs 建议算法",
     "fas_rs_advisor_desc": "启用 fas-rs CPU 提频建议；关闭后仍保留帧率状态采集和基础调度。",
+    "thread_escort": "关键线程护航（uclamp）",
+    "thread_escort_desc": "为前台游戏最活跃的 3 个关键线程施加轻量 uclamp.min，减少被调往小核引起的 1% Low 掉帧（退出自动恢复）。",
+    "uclamp_cap": "稳态柔性压频（省电）",
+    "uclamp_cap_desc": "帧率持续达标且温度 ≥ 37°C 时轻度限制 top-app uclamp.max 以降低无谓冲频发热，遇掉帧立即解除。",
     "fas_ready": "帧数据就绪",
     "fas_level": "CPU 提频档位（0–3）",
     "thermal": "温控状态",
@@ -187,6 +196,19 @@
     "thermal_disabled": "已停用",
     "thermal_unverified": "待校验",
     "battery": "电池温度",
+    "live_fps": "实时帧率",
+    "thermal_profile": "温控配置文件",
+    "thermal_profile_desc": "在集成的放宽游戏温控与系统原厂温控间切换（需重启生效）。",
+    "thermal_active_mode": "当前生效模式",
+    "thermal_next_mode": "下次重启模式",
+    "thermal_pending_switch": "重启后将切换为：{mode}",
+    "thermal_mode_game": "放宽温控",
+    "thermal_mode_game_desc": "推迟 39–46°C 降频门槛并平滑释放 GPU 上限，保留 52°C 原厂紧急保护。",
+    "thermal_mode_stock": "原厂温控",
+    "thermal_mode_stock_desc": "恢复系统出厂 Thermal JSON 限制，日常续航优先。",
+    "recent_matches": "最近对局记录",
+    "match_fps": "均帧 {avg} · 最低 {min} / {target} FPS",
+    "match_temp": "峰值 {temp}°C",
     "fps_policy": "默认游戏帧率策略",
     "fps_released": "默认限制已关闭",
     "fps_original": "原始系统策略",
@@ -202,6 +224,6 @@
     "game_lite_desc": "此游戏使用较低的频率请求。",
     "save_error": "保存失败，改动未生效。请重新加载后再试。",
     "health": "控制器 / 原生监听",
-    "supported": "Pixel Tensor · Android 17"
+    "supported": "Pixel Tensor · Android 17 / 18"
   }
 }

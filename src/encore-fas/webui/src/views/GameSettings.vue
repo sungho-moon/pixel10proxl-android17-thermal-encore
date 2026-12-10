@@ -105,6 +105,27 @@
 
               <details>
                 <summary class="px-3 py-2 text-sm text-on-surface-variant">{{ $t('game_settings.advanced_fps') }}</summary>
+              <div class="space-y-5 pt-2">
+              <div class="flex items-center justify-between" :class="{ 'opacity-50': !appSettings.isEnabled }">
+                <div class="flex items-center gap-1.5">
+                  <div class="pl-3 pr-4">
+                    <h3 class="text-base font-medium text-on-surface">{{ $t('game_settings.fas_mode') }}</h3>
+                    <p class="text-sm text-on-surface-variant mt-1">{{ $t('game_settings.fas_mode_description') }}</p>
+                  </div>
+                </div>
+                <div class="relative shrink-0">
+                  <button type="button" class="min-w-28 flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-on-surface bg-surface-container-high hover:bg-surface-container-highest transition-colors disabled:opacity-50" :disabled="!appSettings.isEnabled || isSaving" :aria-expanded="showModeMenu" aria-haspopup="listbox" @click="showModeMenu = !showModeMenu">
+                    <span>{{ $t(`profiles.${fasMode === 'balance' ? 'balanced' : fasMode}`) }}</span>
+                    <span class="text-on-surface-variant" aria-hidden="true">{{ showModeMenu ? '⌃' : '⌄' }}</span>
+                  </button>
+                  <div v-if="showModeMenu" role="listbox" :aria-label="$t('game_settings.fas_mode')" class="absolute z-40 top-full right-0 mt-2 w-40 overflow-hidden rounded-2xl bg-surface-container-highest shadow-xl ring-1 ring-outline-variant/40">
+                    <button v-for="m in fasModeOptions" :key="m" type="button" role="option" :aria-selected="fasMode === m" class="w-full flex items-center justify-between px-4 py-3 text-left text-sm text-on-surface hover:bg-primary/10 transition-colors" :class="{ 'bg-primary/15 text-primary font-semibold': fasMode === m }" @click="selectFasMode(m)">
+                      <span>{{ $t(`profiles.${m === 'balance' ? 'balanced' : m}`) }}</span>
+                      <span v-if="fasMode === m" class="text-primary" aria-hidden="true">✓</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
               <div class="flex items-center justify-between" :class="{ 'opacity-50': !appSettings.isEnabled }">
                 <div class="flex items-center gap-1.5">
                   <div class="pl-3 pr-4">
@@ -124,6 +145,21 @@
                     </button>
                   </div>
                 </div>
+              </div>
+              <div class="space-y-2 pl-3" :class="{ 'opacity-50': !appSettings.isEnabled }">
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 class="text-base font-medium text-on-surface">{{ $t('game_settings.custom_targets') }}</h3>
+                    <p class="text-sm text-on-surface-variant mt-1">{{ $t('game_settings.custom_targets_description') }}</p>
+                  </div>
+                  <button v-if="customTargets.length" type="button" class="text-xs text-primary shrink-0 px-2 py-1" :disabled="!appSettings.isEnabled || isSaving" @click="clearCustomTargets">{{ $t('game_settings.reset_default') }}</button>
+                </div>
+                <div class="flex flex-wrap gap-2 pt-1">
+                  <button v-for="r in candidateRateOptions" :key="r" type="button" :disabled="!appSettings.isEnabled || isSaving" @click="toggleCustomTarget(r)" class="px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors" :class="customTargets.includes(r) ? 'bg-primary text-on-primary border-primary' : 'bg-surface-container-high text-on-surface border-transparent'">
+                    {{ r }} FPS
+                  </button>
+                </div>
+              </div>
               </div>
               </details>
               <p v-if="saveError" role="alert" class="text-red-500 text-sm break-words">{{ saveError }}</p>
@@ -262,7 +298,39 @@ async function loadAppData(packageName = null) {
 
   await gamesStore.loadGamelistConfig()
   loadAppSettings()
+  await loadFasMode(targetPackageName)
+  await loadCustomTargets(targetPackageName)
   originalSettings.value = { ...appSettings.value }
+}
+
+async function loadCustomTargets(pkg) {
+  customTargets.value = []
+  try {
+    const path = '/data/adb/.config/encore_pixel_cp41/fas-rs-targets.json'
+    if (await KernelSU.fileExists(path)) {
+      const data = JSON.parse(await KernelSU.readFile(path))
+      if (Array.isArray(data?.[pkg])) {
+        customTargets.value = data[pkg].filter((v) => candidateRateOptions.includes(v))
+      }
+    }
+  } catch {}
+}
+
+async function loadFasMode(pkg) {
+  fasMode.value = 'balance'
+  try {
+    const path = '/data/adb/.config/encore_pixel_cp41/fas-modes.conf'
+    if (await KernelSU.fileExists(path)) {
+      const text = await KernelSU.readFile(path)
+      for (const line of text.split('\n')) {
+        const parts = line.trim().split(/\s+/)
+        if (parts.length >= 2 && parts[0] === pkg && ['powersave', 'balance', 'performance'].includes(parts[1])) {
+          fasMode.value = parts[1]
+          break
+        }
+      }
+    }
+  } catch {}
 }
 
 function loadAppSettings() {
@@ -304,6 +372,67 @@ async function toggleLiteMode() {
 
 const targetFpsOptions = [0, 30, 60, 90, 120]
 const showFpsMenu = ref(false)
+const fasModeOptions = ['powersave', 'balance', 'performance']
+const fasMode = ref('balance')
+const showModeMenu = ref(false)
+const candidateRateOptions = [30, 45, 60, 90, 120]
+const customTargets = ref([])
+
+async function toggleCustomTarget(rate) {
+  if (isSaving.value || !appSettings.value.isEnabled) return
+  const pkg = currentApp.value.packageName
+  if (!pkg) return
+  const prev = [...customTargets.value]
+  const next = prev.includes(rate) ? prev.filter((v) => v !== rate) : [...prev, rate].sort((a, b) => a - b)
+  isSaving.value = true
+  saveError.value = ''
+  try {
+    await KernelSU.writeFasTargets(pkg, next)
+    customTargets.value = next
+  } catch (e) {
+    customTargets.value = prev
+    saveError.value = e.message
+  } finally {
+    isSaving.value = false
+  }
+}
+
+async function clearCustomTargets() {
+  if (isSaving.value || !appSettings.value.isEnabled) return
+  const pkg = currentApp.value.packageName
+  if (!pkg) return
+  const prev = [...customTargets.value]
+  isSaving.value = true
+  saveError.value = ''
+  try {
+    await KernelSU.writeFasTargets(pkg, [])
+    customTargets.value = []
+  } catch (e) {
+    customTargets.value = prev
+    saveError.value = e.message
+  } finally {
+    isSaving.value = false
+  }
+}
+
+async function selectFasMode(mode) {
+  if (isSaving.value || !appSettings.value.isEnabled) return
+  showModeMenu.value = false
+  const prev = fasMode.value
+  const pkg = currentApp.value.packageName
+  if (!pkg) return
+  isSaving.value = true
+  saveError.value = ''
+  try {
+    await KernelSU.writeFasMode(pkg, mode)
+    fasMode.value = mode
+  } catch (e) {
+    fasMode.value = prev
+    saveError.value = e.message
+  } finally {
+    isSaving.value = false
+  }
+}
 
 async function selectTargetFps(fps) {
   if (isSaving.value || !appSettings.value.isEnabled) return

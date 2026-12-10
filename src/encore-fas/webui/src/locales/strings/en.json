@@ -89,7 +89,12 @@
     "target_fps": "Target FPS",
     "target_fps_auto": "fas-rs default",
     "target_fps_description": "Default uses per-game fas-rs candidates. Optional fixed target must match your game settings.",
-    "advanced_fps": "Advanced: fixed FPS override"
+    "advanced_fps": "Advanced: fixed FPS & performance mode",
+    "fas_mode": "fas-rs mode",
+    "fas_mode_description": "Adjust frame-drop tolerance: powersave (relaxed), balanced (default), or performance (zero-margin).",
+    "custom_targets": "Custom Auto FPS candidates",
+    "custom_targets_description": "Overrides built-in candidate tiers when Target FPS is set to Auto.",
+    "reset_default": "Reset"
   },
   "language_selection": {
     "title": "Language",
@@ -183,6 +188,10 @@
     "fas_desc": "Use upstream fas-rs frame capture and CPU control through Pixel frequency votes. Off releases feedback requests.",
     "fas_rs_advisor": "fas-rs adviser",
     "fas_rs_advisor_desc": "Apply fas-rs CPU frequency advice. Turn off to keep frame-rate telemetry and baseline scheduling only.",
+    "thread_escort": "Critical-thread escort (uclamp)",
+    "thread_escort_desc": "Sets a light uclamp.min floor on the top 3 active game threads to reduce 1% low drops; always restored on exit.",
+    "uclamp_cap": "Steady-state soft power cap",
+    "uclamp_cap_desc": "Gently caps top-app uclamp.max at 85% when FPS is steadily locked above 37°C; releases instantly on any boost.",
     "fas_ready": "Frame data ready",
     "fas_level": "CPU boost level (0–3)",
     "thermal": "Thermal profile",
@@ -191,6 +200,19 @@
     "thermal_disabled": "Disabled",
     "thermal_unverified": "Unverified",
     "battery": "Battery temperature",
+    "live_fps": "Live FPS",
+    "thermal_profile": "Thermal profile",
+    "thermal_profile_desc": "Switch between the integrated relaxed game thermal profile and stock limits (reboot required).",
+    "thermal_active_mode": "Active mode",
+    "thermal_next_mode": "Pending after reboot",
+    "thermal_pending_switch": "Pending reboot to: {mode}",
+    "thermal_mode_game": "Relaxed (Game)",
+    "thermal_mode_game_desc": "Raises 39–46°C throttling thresholds with smooth GPU headroom; keeps 52°C stock emergency cap.",
+    "thermal_mode_stock": "Stock",
+    "thermal_mode_stock_desc": "Restores the stock vendor Thermal JSON limits for daily battery efficiency.",
+    "recent_matches": "Recent matches",
+    "match_fps": "Avg {avg} · Min {min} / {target} FPS",
+    "match_temp": "Peak {temp}°C",
     "fps_policy": "Default game FPS policy",
     "fps_released": "Default limit disabled",
     "fps_original": "Original system policy",
@@ -206,6 +228,6 @@
     "game_lite_desc": "Lower frequency requests for this game.",
     "save_error": "Could not save; your change was not applied. Reload and retry.",
     "health": "Controller / native observer",
-    "supported": "Pixel Tensor · Android 17"
+    "supported": "Pixel Tensor · Android 17 / 18"
   }
 }

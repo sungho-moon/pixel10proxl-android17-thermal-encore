@@ -27,6 +27,7 @@
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/system_properties.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -150,25 +151,37 @@ static bool elf_queuebuffer_offset(const char* filename, std::string& offset_tex
     offset_text = value.str();
     return true;
 }
-static std::string regex_escape_package(const std::string& package) {
-    static constexpr std::string_view special = R"(.^$|()[]*+?\\{})";
-    std::string escaped;
-    escaped.reserve(package.size() * 2);
-    for (char ch : package) {
-        if (special.find(ch) != std::string_view::npos) escaped.push_back('\\');
-        escaped.push_back(ch);
-    }
-    return escaped;
-}
 static int configured_target(const std::string& package) {
-    const std::string games = readstr(cfg + "/gamelist.json");
-    const std::regex entry("\\\"" + regex_escape_package(package) + "\\\"\\s*:\\s*\\{[^}]*\\\"target_fps\\\"\\s*:\\s*(\\d+)\\s*[,}]");
-    std::smatch match;
-    if (!std::regex_search(games, match, entry) || match.size() < 2) return 0;
-    const std::string rate = match[1].str();
-    if (rate == "0") return 0;
-    if (rate == "30" || rate == "60" || rate == "90" || rate == "120") return std::atoi(rate.c_str());
-    return 0;
+    static std::string cached_path;
+    static long long cached_sec = -1, cached_nsec = -1, cached_size = -1;
+    static std::unordered_map<std::string, int> cached_targets;
+
+    const std::string path = cfg + "/gamelist.json";
+    struct stat st{};
+    if (stat(path.c_str(), &st) != 0) {
+        cached_targets.clear();
+        cached_sec = cached_nsec = cached_size = -1;
+        return 0;
+    }
+    if (path != cached_path || st.st_mtim.tv_sec != cached_sec
+        || st.st_mtim.tv_nsec != cached_nsec || st.st_size != cached_size) {
+        cached_targets.clear();
+        const std::string games = readstr(path);
+        const std::regex entry("\\\"([^\\\"]+)\\\"\\s*:\\s*\\{[^}]*\\\"target_fps\\\"\\s*:\\s*(\\d+)\\s*[,}]");
+        for (std::sregex_iterator it(games.begin(), games.end(), entry), end; it != end; ++it) {
+            if (it->size() < 3) continue;
+            const std::string rate = (*it)[2].str();
+            int parsed = 0;
+            if (rate == "30" || rate == "60" || rate == "90" || rate == "120") parsed = std::atoi(rate.c_str());
+            cached_targets[(*it)[1].str()] = parsed;
+        }
+        cached_path = path;
+        cached_sec = st.st_mtim.tv_sec;
+        cached_nsec = st.st_mtim.tv_nsec;
+        cached_size = st.st_size;
+    }
+    auto it = cached_targets.find(package);
+    return it == cached_targets.end() ? 0 : it->second;
 }
 static long number(const std::string& p) {
     std::istringstream s(readstr(p)); long n = -1; s >> n; return n;
@@ -184,19 +197,25 @@ static bool writeval(const std::string& p, long n) {
     if (!ok || after != n) fprintf(stderr, "writeval %s requested=%ld readback=%ld write_ok=%d errno=%d\n", p.c_str(), n, after, ok, saved_errno);
     return ok && after == n;
 }
-static bool atomicfile(const std::string& p, const std::string& s) {
+static bool atomicfile(const std::string& p, const std::string& s, bool sync = true) {
     std::string tmp = p + ".tmp";
     int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (fd < 0) return false;
-    bool ok = write(fd, s.data(), s.size()) == static_cast<ssize_t>(s.size()) && fsync(fd) == 0;
+    bool ok = write(fd, s.data(), s.size()) == static_cast<ssize_t>(s.size()) && (!sync || fsync(fd) == 0);
     close(fd);
     if (!ok || rename(tmp.c_str(), p.c_str()) != 0) return false;
+    if (!sync) return true;
     int dir = open(p.substr(0, p.rfind('/')).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dir < 0) return false;
     ok = fsync(dir) == 0; close(dir); return ok;
 }
 static void log(const std::string& s) {
-    FILE* f = fopen((cfg + "/controller.log").c_str(), "a");
+    const std::string log_path = cfg + "/controller.log";
+    struct stat st{};
+    if (stat(log_path.c_str(), &st) == 0 && st.st_size > 512 * 1024) {
+        rename(log_path.c_str(), (log_path + ".old").c_str());
+    }
+    FILE* f = fopen(log_path.c_str(), "a");
     if (f) { fprintf(f, "%ld %s\n", monotime(), s.c_str()); fclose(f); }
     fprintf(stderr, "%s\n", s.c_str());
 }
@@ -218,6 +237,7 @@ struct Node {
     std::string path, table, maximum;
     long full, lite, boost = 0, original = -1, last = -1, prior = -1;
     bool active = false, blocked = false;
+    std::vector<long> freqs{};
 };
 static std::vector<long> frequencies(const std::string& path) {
     std::vector<long> out; std::istringstream s(readstr(path)); long v;
@@ -226,8 +246,7 @@ static std::vector<long> frequencies(const std::string& path) {
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
 }
-static long table_fraction(const std::string& path, double fraction, long fallback) {
-    auto values = frequencies(path);
+static long table_fraction(const std::vector<long>& values, double fraction, long fallback) {
     if (values.empty()) return fallback;
     fraction = std::max(0.0, std::min(1.0, fraction));
     size_t index = static_cast<size_t>(std::llround(fraction * (values.size() - 1)));
@@ -241,13 +260,16 @@ static std::vector<Node> make_nodes() {
     long boost[] = {1036000, 1785000, 1785000, 1766000};
     for (int i = 0; i < 4; ++i) {
         std::string p = "/sys/devices/system/cpu/cpufreq/policy" + std::to_string(ids[i]) + "/";
+        auto freqs = frequencies(p + "scaling_available_frequencies");
         // Select from the live table. The fallback preserves the known-good
         // CP41 values when the node is temporarily unavailable during boot.
         n.push_back({p + "vote_manager/debug_min_freq", p + "scaling_available_frequencies", p + "scaling_max_freq",
             // Start games from a moderate floor; FAS raises this in stages.
-            table_fraction(p + "scaling_available_frequencies", .34, full[i]),
-            table_fraction(p + "scaling_available_frequencies", .32, lite[i]),
-            table_fraction(p + "scaling_available_frequencies", .70, boost[i])});
+            table_fraction(freqs, .34, full[i]),
+            table_fraction(freqs, .32, lite[i]),
+            // Prime core gets a higher envelope; thermal caps still apply.
+            table_fraction(freqs, ids[i] == 7 ? .82 : (ids[i] == 0 ? .70 : .76), boost[i]),
+            -1, -1, -1, false, false, std::move(freqs)});
     }
     const char* dev[] = {"34f00000.gpu0", "200c0780.dsufreq", "irm_gmc_freq"};
     // Raise only the userspace floor request. Thermal HAL remains authoritative
@@ -257,14 +279,16 @@ static std::vector<Node> make_nodes() {
     long db[] = {921000000, 1843000000, 2227000000};
     for (int i = 0; i < 3; ++i) {
         std::string p = "/sys/class/devfreq/" + std::string(dev[i]) + "/";
+        auto freqs = frequencies(p + "available_frequencies");
         // GPU starts near the 512 MHz OPP instead of jumping to 633 MHz.
         // Sustained frame deficit scales GPU up to 921 MHz and DSU to 1.84 GHz.
         double game_fraction = i == 0 ? .36 : .34;
         double boost_fraction = i == 0 ? .85 : (i == 1 ? .82 : .70);
         n.push_back({p + "vote_manager/debug_min_freq", p + "available_frequencies", p + "max_freq",
-            table_fraction(p + "available_frequencies", game_fraction, df[i]),
-            table_fraction(p + "available_frequencies", .32, dl[i]),
-            table_fraction(p + "available_frequencies", boost_fraction, db[i])});
+            table_fraction(freqs, game_fraction, df[i]),
+            table_fraction(freqs, .32, dl[i]),
+            table_fraction(freqs, boost_fraction, db[i]),
+            -1, -1, -1, false, false, std::move(freqs)});
     }
     return n;
 }
@@ -328,23 +352,18 @@ public:
     static long staged_floor(const Node& n, int level) {
         if (level <= 0 || n.boost <= n.full) return n.full;
         if (level >= 3) return n.boost;
+        const std::vector<long>& source = n.freqs.empty() ? frequencies(n.table) : n.freqs;
         std::vector<long> choices;
-        long value;
-        std::istringstream table(readstr(n.table));
-        while (table >> value) if (value >= n.full && value <= n.boost) choices.push_back(value);
+        choices.reserve(source.size());
+        for (long value : source) if (value >= n.full && value <= n.boost) choices.push_back(value);
         if (choices.empty()) return n.full;
-        std::sort(choices.begin(), choices.end());
-        choices.erase(std::unique(choices.begin(), choices.end()), choices.end());
         size_t index = ((choices.size() - 1) * static_cast<size_t>(level) + 2) / 3;
         return choices[std::min(index, choices.size() - 1)];
     }
     static long clamp_floor(const Node& n, long requested, long ceiling) {
         if (ceiling <= 0) return 0;
-        std::vector<long> choices;
-        long value;
-        std::istringstream table(readstr(n.table));
-        while (table >> value) choices.push_back(value);
-        return pixel_quantize_floor(std::move(choices), requested, ceiling);
+        const std::vector<long>& choices = n.freqs.empty() ? frequencies(n.table) : n.freqs;
+        return pixel_quantize_floor(choices, requested, ceiling);
     }
     int derived_boost(const std::map<int, long>* upstream) const {
         if (!upstream || upstream->empty()) return 0;
@@ -363,7 +382,7 @@ public:
         }
         return max_level;
     }
-    bool apply(bool lite, int boost_level = 0, const std::map<int, long>* upstream = nullptr, int thermal_cap = 3) {
+    bool apply(bool lite, int boost_level = 0, const std::map<int, long>* upstream = nullptr, int thermal_cap = 3, int milli_fps = 0, int target_fps = 0) {
         int computed_boost = !lite ? derived_boost(upstream) : 0;
         int effective_boost = std::min(std::max(boost_level, computed_boost), thermal_cap);
         for (auto& n : nodes) {
@@ -381,7 +400,19 @@ public:
             if (cur < 0 || ceiling < 0) { restore(); return false; }
             if (n.active && cur != n.last) { n.active = false; n.blocked = true; save(); log("YIELD external writer " + n.path); continue; }
             if (!n.active) n.original = cur;
-            long floor = lite ? n.lite : staged_floor(n, effective_boost);
+            int node_boost = effective_boost;
+            if (!lite && n.path.find("34f00000.gpu0") != std::string::npos) {
+                long gpu_cur = number("/sys/class/devfreq/34f00000.gpu0/cur_freq");
+                if (gpu_cur > 0 && gpu_cur < n.full && node_boost >= 2) {
+                    // GPU is lightly loaded; avoid wasting GPU power on CPU-only pressure.
+                    node_boost = 1;
+                } else if (gpu_cur >= staged_floor(n, 2) && target_fps > 0 && milli_fps > 0
+                           && milli_fps < (target_fps - 2) * 1000) {
+                    // GPU is running near high OPP while missing target FPS; lift GPU independently.
+                    node_boost = std::min(thermal_cap, std::max(node_boost, 2) + 1);
+                }
+            }
+            long floor = lite ? n.lite : staged_floor(n, node_boost);
             if (!lite && upstream && n.path.find("/cpu/cpufreq/policy") != std::string::npos) {
                 auto at = n.path.find("/policy") + 7;
                 int policy = std::atoi(n.path.c_str() + at);
@@ -555,6 +586,22 @@ public:
 struct Scene { std::string package = "NULL"; int pid = 0, uid = 0; bool awake = false, saver = true; };
 static Scene scene() {
     Scene out;
+    // Query the cheap power state first: when the screen is off no game can
+    // be eligible, so skip the large activity dump and pidof entirely.
+    auto power = capture({"/system/bin/dumpsys", "power"});
+    out.awake = power.find("mWakefulness=Awake") != std::string::npos;
+    if (power.find("mSettingBatterySaverEnabled=false") != std::string::npos
+        || power.find("mLowPowerMode=false") != std::string::npos) {
+        out.saver = false;
+    } else if (power.find("mSettingBatterySaverEnabled=true") != std::string::npos
+        || power.find("mLowPowerMode=true") != std::string::npos) {
+        out.saver = true;
+    } else {
+        // Fail closed if the saver state cannot be read.
+        auto saver = capture({"/system/bin/settings", "get", "global", "low_power"});
+        out.saver = saver != "0\n";
+    }
+    if (!out.awake) return out;
     auto activity = capture({"/system/bin/dumpsys", "activity", "activities"});
     std::istringstream lines(activity); std::string line, fallback;
     while (std::getline(lines, line)) {
@@ -571,21 +618,17 @@ static Scene scene() {
         std::istringstream status(readstr("/proc/" + std::to_string(out.pid) + "/status"));
         while (std::getline(status, line)) if (line.rfind("Uid:", 0) == 0) { std::istringstream u(line.substr(4)); u >> out.uid; }
     }
-    auto power = capture({"/system/bin/dumpsys", "power"});
-    out.awake = power.find("mWakefulness=Awake") != std::string::npos;
-    // Fail closed if the saver state cannot be read.
-    auto saver = capture({"/system/bin/settings", "get", "global", "low_power"});
-    out.saver = saver != "0\n";
     return out;
 }
 static bool compatible() {
+    auto ok_sdk = [](const std::string& v) { return v == "37" || v == "38"; };
     char sdk[PROP_VALUE_MAX]{};
     __system_property_get("ro.build.version.sdk", sdk);
-    if (std::string(sdk) == "37") return true;
+    if (ok_sdk(sdk)) return true;
     auto captured = capture({"/system/bin/getprop", "ro.build.version.sdk"});
     while (!captured.empty() && (captured.back() == '\n' || captured.back() == '\r' || captured.back() == ' '))
         captured.pop_back();
-    return captured == "37";
+    return ok_sdk(captured);
 }
 static bool conflict() {
     for (const auto& id : {"pixel_pubg_uclamp_cp41", "encore", "fas_rs", "fas_rs_pixel_cp41"}) {
@@ -594,7 +637,255 @@ static bool conflict() {
     }
     return false;
 }
+static std::string mod_config_dir() { return cfg; }
 #include "fas-rs-observer.h"
+// Lightweight critical-thread uclamp.min escort: keeps the top-3 hottest game
+// threads off tiny efficiency cores without writing any CPU frequency node.
+struct PixelSchedAttr {
+    uint32_t size;
+    uint32_t sched_policy;
+    uint64_t sched_flags;
+    int32_t  sched_nice;
+    uint32_t sched_priority;
+    uint64_t sched_runtime;
+    uint64_t sched_deadline;
+    uint64_t sched_period;
+    uint32_t sched_util_min;
+    uint32_t sched_util_max;
+};
+class ThreadEscort {
+    static constexpr uint64_t FLAG_KEEP_ALL = 0x08 | 0x10;
+    static constexpr uint64_t FLAG_UCLAMP_MIN = 0x20;
+    int current_pid = 0;
+    long last_scan = 0;
+    bool boosted_any = false;
+    std::unordered_map<int, uint64_t> prev_ticks;
+    std::unordered_map<int, uint32_t> saved_min;
+    std::unordered_map<int, uint32_t> applied_min;
+
+    static bool read_tid_ticks(int pid, int tid, uint64_t& ticks) {
+        std::string text = readstr("/proc/" + std::to_string(pid) + "/task/" + std::to_string(tid) + "/stat");
+        auto end = text.rfind(')');
+        if (end == std::string::npos) return false;
+        std::istringstream fields(text.substr(end + 1));
+        std::string skip;
+        for (int i = 0; i < 11; ++i) if (!(fields >> skip)) return false;
+        uint64_t utime = 0, stime = 0;
+        if (!(fields >> utime >> stime)) return false;
+        ticks = utime + stime;
+        return true;
+    }
+    static bool get_uclamp_min(int tid, uint32_t& out_min) {
+        PixelSchedAttr attr{};
+        if (syscall(SYS_sched_getattr, tid, &attr, sizeof(attr), 0) != 0) return false;
+        out_min = attr.sched_util_min;
+        return true;
+    }
+    static bool set_uclamp_min(int tid, uint32_t val) {
+        PixelSchedAttr attr{};
+        attr.size = sizeof(attr);
+        attr.sched_flags = FLAG_KEEP_ALL | FLAG_UCLAMP_MIN;
+        attr.sched_util_min = std::min<uint32_t>(val, 1024);
+        return syscall(SYS_sched_setattr, tid, &attr, 0) == 0;
+    }
+public:
+    void restore() {
+        for (const auto& kv : saved_min) set_uclamp_min(kv.first, kv.second);
+        saved_min.clear();
+        applied_min.clear();
+        prev_ticks.clear();
+        current_pid = 0;
+        last_scan = 0;
+        boosted_any = false;
+    }
+    void update(bool active, int pid, bool reduced, int boost_level) {
+        if (!active || pid <= 0) { if (current_pid) restore(); return; }
+        if (pid != current_pid) { restore(); current_pid = pid; }
+        long now = monotime();
+        if (last_scan && now - last_scan < 2) return;
+        last_scan = now;
+        std::string task_dir = "/proc/" + std::to_string(pid) + "/task";
+        DIR* dir = opendir(task_dir.c_str());
+        if (!dir) { restore(); return; }
+        std::vector<std::pair<uint64_t, int>> deltas;
+        std::vector<int> all_tids;
+        std::unordered_map<int, uint64_t> next_ticks;
+        while (dirent* ent = readdir(dir)) {
+            if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
+            int tid = std::atoi(ent->d_name);
+            if (tid <= 0) continue;
+            all_tids.push_back(tid);
+            uint64_t ticks = 0;
+            if (!read_tid_ticks(pid, tid, ticks)) continue;
+            next_ticks[tid] = ticks;
+            auto it = prev_ticks.find(tid);
+            if (it != prev_ticks.end() && ticks > it->second) {
+                deltas.push_back({ticks - it->second, tid});
+            }
+        }
+        closedir(dir);
+        prev_ticks = std::move(next_ticks);
+        std::sort(deltas.begin(), deltas.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        std::unordered_set<int> top;
+        for (size_t i = 0; i < deltas.size() && i < 3; ++i) top.insert(deltas[i].second);
+        for (auto it = saved_min.begin(); it != saved_min.end(); ) {
+            if (!top.count(it->first)) {
+                set_uclamp_min(it->first, it->second);
+                applied_min.erase(it->first);
+                it = saved_min.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        // Reset uclamp.min inherited by child threads (e.g. OkHttp/WebSocket) spawned
+        // from an escorted thread so background workers do not stay pinned on big cores.
+        if (boosted_any) {
+            for (int tid : all_tids) {
+                if (top.count(tid) || saved_min.count(tid)) continue;
+                uint32_t cur_min = 0;
+                if (get_uclamp_min(tid, cur_min) && (cur_min == 256u || cur_min == 384u || cur_min == 512u)) {
+                    set_uclamp_min(tid, 0);
+                }
+            }
+        }
+        uint32_t target = reduced ? 256u : (boost_level >= 2 ? 512u : 384u);
+        for (int tid : top) {
+            auto orig_it = saved_min.find(tid);
+            if (orig_it == saved_min.end()) {
+                uint32_t orig = 0;
+                if (!get_uclamp_min(tid, orig)) continue;
+                if (orig >= target) continue;
+                if (set_uclamp_min(tid, target)) {
+                    saved_min[tid] = orig;
+                    applied_min[tid] = target;
+                    boosted_any = true;
+                }
+            } else {
+                uint32_t want = std::max(orig_it->second, target);
+                if (applied_min[tid] != want && set_uclamp_min(tid, want)) {
+                    applied_min[tid] = want;
+                    boosted_any = true;
+                }
+            }
+        }
+    }
+};
+
+// Steady-state soft uclamp.max power cap on top-app when FPS is comfortably locked.
+// Yields immediately to external writers (e.g. PowerHAL) and always restores on exit.
+class SoftUclampCap {
+    static constexpr const char* path = "/dev/cpuctl/top-app/cpu.uclamp.max";
+    static constexpr const char* cap_val = "85";
+    bool active = false, blocked = false;
+    long steady_since = 0;
+    std::string original = "max";
+
+    static std::string read_trim(const char* p) {
+        std::string s = readstr(p);
+        while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+        return s;
+    }
+    static bool write_text(const char* p, const std::string& v) {
+        int fd = open(p, O_WRONLY | O_CLOEXEC);
+        if (fd < 0) return false;
+        std::string line = v + "\n";
+        bool ok = write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size());
+        close(fd);
+        return ok;
+    }
+    static bool is_capped(const std::string& cur) {
+        return cur == "85" || cur.rfind("85.", 0) == 0;
+    }
+public:
+    void restore() {
+        steady_since = 0;
+        if (!active) return;
+        std::string cur = read_trim(path);
+        if (is_capped(cur)) {
+            write_text(path, original);
+            log("UCLAMP_CAP RESTORE " + original);
+        } else {
+            blocked = true;
+            log("UCLAMP_CAP YIELD external=" + cur);
+        }
+        active = false;
+    }
+    void update(bool eligible_steady) {
+        if (blocked) {
+            std::string cur = read_trim(path);
+            if (cur == original || cur == "max") { blocked = false; }
+            else return;
+        }
+        if (!eligible_steady) { restore(); return; }
+        long now = monotime();
+        if (!steady_since) { steady_since = now; return; }
+        if (now - steady_since < 3) return;
+        if (active) {
+            std::string cur = read_trim(path);
+            if (!is_capped(cur)) {
+                active = false; blocked = true;
+                log("UCLAMP_CAP YIELD external=" + cur);
+            }
+            return;
+        }
+        std::string cur = read_trim(path);
+        if (cur != "max" && cur != "100" && cur != "100.00") return;
+        original = cur;
+        if (write_text(path, cap_val) && is_capped(read_trim(path))) {
+            active = true;
+            log("UCLAMP_CAP APPLY 85%");
+        }
+    }
+};
+
+// Per-match summary appended on game exit; keeps the last 20 matches.
+struct MatchTelemetry {
+    bool active = false, charged = false;
+    std::string package;
+    long start = 0, max_temp = 0, lite_ticks = 0, ticks = 0, fps_samples = 0, target = 0;
+    double fps_sum = 0, fps_min = 1e9;
+    void update(bool game, const std::string& pkg, int milli_fps, int target_fps, long temp, bool reduced, bool charging) {
+        if (game && (!active || pkg != package)) {
+            flush();
+            active = true; package = pkg; start = monotime(); max_temp = temp;
+            lite_ticks = ticks = fps_samples = target = 0; fps_sum = 0; fps_min = 1e9; charged = false;
+        }
+        if (!game) { flush(); return; }
+        ++ticks; if (reduced) ++lite_ticks; if (charging) charged = true;
+        max_temp = std::max(max_temp, temp);
+        if (target_fps > 0) target = target_fps;
+        // Skip first 5 seconds of cold launch loading screens for cleaner min/avg FPS.
+        if (milli_fps > 0 && monotime() - start >= 5) {
+            double fps = milli_fps / 1000.0;
+            fps_sum += fps; ++fps_samples; fps_min = std::min(fps_min, fps);
+        }
+    }
+    void flush() {
+        if (!active) return;
+        active = false;
+        long duration = monotime() - start;
+        if (duration < 30) return; // ignore launcher bounces and short visits
+        std::ostringstream line;
+        line.setf(std::ios::fixed); line.precision(1);
+        line << "{\"package\":\"" << package << "\",\"duration_s\":" << duration
+             << ",\"target_fps\":" << target
+             << ",\"avg_fps\":" << (fps_samples ? fps_sum / fps_samples : 0.0)
+             << ",\"min_fps\":" << (fps_samples ? fps_min : 0.0)
+             << ",\"max_temp_c\":" << max_temp / 10.0
+             << ",\"lite_pct\":" << (ticks ? 100.0 * lite_ticks / ticks : 0.0)
+             << ",\"charging\":" << (charged ? "true" : "false") << "}";
+        const std::string path = cfg + "/match-history.jsonl";
+        std::deque<std::string> lines;
+        std::istringstream old(readstr(path)); std::string l;
+        while (std::getline(old, l)) if (!l.empty()) lines.push_back(l);
+        lines.push_back(line.str());
+        while (lines.size() > 20) lines.pop_front();
+        std::string out; for (auto& x : lines) out += x + "\n";
+        atomicfile(path, out, false);
+        chmod(path.c_str(), 0644);
+        log("MATCH " + line.str());
+    }
+};
 static int selftest() {
     std::string d = "/data/local/tmp/encore-pixel-selftest." + std::to_string(getpid());
     mkdir(d.c_str(), 0700);
@@ -735,18 +1026,25 @@ int main(int argc, char** argv) {
     }
     if (brain < 0) return 7;
     atomicfile(cfg + "/brain.pid", std::to_string(brain) + "\n");
-    bool hot = false; int thermal_cap_state = 3; std::string previous;
+    bool hot = false; int thermal_cap_state = 3; std::string previous, last_status;
+    MatchTelemetry match;
+    ThreadEscort escort;
+    SoftUclampCap uclamp_cap;
     Scene sc;
     uint64_t cached_game_birth = 0;
-    int tick_count = 0;
+    long last_full_scene = 0;
     bool in_game = false;
+    int last_game_pid = 0;
+    uint64_t last_game_birth = 0;
+    long last_game_seen = 0;
+    std::string last_game_pkg;
     while (!stopping && getppid() == parent && access((cfg + "/pause").c_str(), F_OK) != 0 && (observe || access((mod + "/disable").c_str(), F_OK) != 0) && access((mod + "/remove").c_str(), F_OK) != 0 && access((mod + "/update").c_str(), F_OK) != 0) {
         int status; if (waitpid(brain, &status, WNOHANG) == brain) { log("Brain exited; restoring"); brain = -1; break; }
         // Fast-path game process validation:
-        // When in game, check /proc/$pid/stat (<0.1ms) every tick.
-        // Run full dumpsys activity/power check every 10 ticks (~2.0s)
-        // or immediately if the game process terminates or changes.
-        bool need_full_scene = !in_game || sc.pid <= 0 || tick_count >= 10;
+        // When in game, check /proc/$pid/stat (<0.1ms) every wake-up.
+        // Run full dumpsys activity/power check every ~2.0s (time-based so
+        // jank-triggered poll wakeups never spam dumpsys) or on PID change.
+        bool need_full_scene = !in_game || sc.pid <= 0 || (monotime() - last_full_scene >= 2);
         if (!need_full_scene && sc.pid > 0) {
             uint64_t current_birth = process_birth(sc.pid);
             if (current_birth == 0 || current_birth != cached_game_birth) {
@@ -756,25 +1054,40 @@ int main(int argc, char** argv) {
         if (need_full_scene) {
             sc = scene();
             cached_game_birth = sc.pid > 0 ? process_birth(sc.pid) : 0;
-            tick_count = 0;
-            std::ostringstream ss; ss << monotime() << ' ' << sc.awake << ' ' << sc.saver << ' ' << sc.package << ' ' << sc.pid << ' ' << sc.uid << '\n';
-            if (!atomicfile(cfg + "/scene", ss.str())) break;
-        } else {
-            ++tick_count;
+            last_full_scene = monotime();
+            std::ostringstream ss; ss << last_full_scene << ' ' << sc.awake << ' ' << sc.saver << ' ' << sc.package << ' ' << sc.pid << ' ' << sc.uid << '\n';
+            if (!atomicfile(cfg + "/scene", ss.str(), false)) break;
         }
         int mode = 0, lite = 0, pid = 0; unsigned uid = 0; std::string pkg;
         std::istringstream request(readstr(cfg + "/request")); request >> mode >> lite >> pkg >> pid >> uid;
         long temp = number("/sys/class/power_supply/battery/temp"), capacity = number("/sys/class/power_supply/battery/capacity");
         // Soft thermal damping: 42.0C - 44.5C operates in GAME_LITE to prevent
         // stock governor frequency spikes from reaching the 45.0C hardware cliff.
-        if (temp >= 445) hot = true; else if (temp >= 100 && temp <= 415) hot = false;
+        // Charging adds heat: enter the hot cutoff 1 C earlier while plugged in.
+        const bool charging = readstr("/sys/class/power_supply/battery/status").rfind("Charging", 0) == 0;
+        const long hot_enter = charging ? 435 : 445;
+        if (temp >= hot_enter) hot = true; else if (temp >= 100 && temp <= 415) hot = false;
         long heartbeat = number(cfg + "/heartbeat"), now = monotime();
         bool game = mode == 1 && now >= heartbeat && now - heartbeat <= 5 && sc.awake && !sc.saver && pid > 0 && pid == sc.pid && pkg == sc.package && uid == static_cast<unsigned>(sc.uid) && capacity >= 15 && temp >= 100 && temp <= 600 && !hot;
+        if (game) {
+            last_game_pid = sc.pid;
+            last_game_birth = cached_game_birth;
+            last_game_pkg = sc.package;
+            last_game_seen = now;
+        }
+        // Keep the eBPF frame bridge warm for 3s across brief floating-window /
+        // notification-shade focus changes while frequency votes still restore.
+        bool in_grace = !game && sc.awake && !sc.saver && !hot && capacity >= 20 && temp < 420
+            && last_game_pid > 0 && (now - last_game_seen <= 3)
+            && process_birth(last_game_pid) == last_game_birth;
+        match.update(game, sc.package, frame_observer.milli_fps(), frame_observer.target_fps(), temp, lite || temp >= 420, charging);
         in_game = game;
         bool reduced = lite || temp >= 420;
-        bool fas_eligible = !observe && game && !reduced && temp < 420 && capacity >= 20
-            && access((cfg + "/disable-fas").c_str(), F_OK) != 0;
-        int fas_ready = frame_observer.sample(sc.pid, fas_eligible, sc.package, requests.cpu_boost_span_khz());
+        bool fas_allowed = !observe && access((cfg + "/disable-fas").c_str(), F_OK) != 0;
+        bool fas_eligible = fas_allowed && ((game && !reduced && temp < 420 && capacity >= 20) || in_grace);
+        int fas_pid = game ? sc.pid : (in_grace ? last_game_pid : 0);
+        const std::string& fas_pkg = game ? sc.package : (in_grace ? last_game_pkg : sc.package);
+        int fas_ready = frame_observer.sample(fas_pid, fas_eligible, fas_pkg, requests.cpu_boost_span_khz());
         thermal_cap_state = smooth_thermal_cap(thermal_cap_state, temp);
         int thermal_cap = thermal_cap_state;
         bool advisor_disabled = access((cfg + "/disable-fas-rs-advisor").c_str(), F_OK) == 0;
@@ -788,23 +1101,47 @@ int main(int argc, char** argv) {
             report << " target=" << frame_observer.target_fps() << " fps=" << (frame_observer.milli_fps() / 1000.0);
         }
         report << '\n';
-        atomicfile(cfg + "/status", report.str());
-        if (state + sc.package != previous) { log(report.str()); previous = state + sc.package; }
+        const std::string status_text = report.str();
+        if (status_text != last_status) {
+            atomicfile(cfg + "/status", status_text, false);
+            last_status = status_text;
+        }
+        if (state + sc.package != previous) { log(status_text); previous = state + sc.package; }
         if (!observe) {
-            bool frequency_ok = game ? requests.apply(reduced, frame_boost, upstream, thermal_cap) : requests.restore();
+            bool frequency_ok = game ? requests.apply(reduced, frame_boost, upstream, thermal_cap, frame_observer.milli_fps(), frame_observer.target_fps()) : requests.restore();
+            bool escort_enabled = game && frequency_ok && access((cfg + "/disable-thread-escort").c_str(), F_OK) != 0;
+            escort.update(escort_enabled, sc.pid, reduced, frame_boost);
+            bool steady_cap = game && frequency_ok && !reduced && fas_ready && frame_boost == 0
+                && frame_observer.target_fps() > 0
+                && frame_observer.milli_fps() >= (frame_observer.target_fps() * 1000 - 500)
+                && temp >= 370
+                && access((cfg + "/disable-uclamp-cap").c_str(), F_OK) != 0;
+            uclamp_cap.update(steady_cap);
             // An opt-out file immediately restores the original frame policy.
             bool high_fps = game && frequency_ok && access((cfg + "/disable-high-fps").c_str(), F_OK) != 0;
             bool frame_ok = high_fps ? frame_policy.apply() : frame_policy.restore();
             if (!frequency_ok || !frame_ok) { log("Controller write/restore failure; stopping"); break; }
         }
         if (game) {
-            // 200ms fast tick in game mode (aligned with fas-rs bridge snapshot rate)
-            for (int i = 0; i < 2 && !stopping; ++i) usleep(100000);
+            // Event-driven poll on fas-rs pipe: wakes in <1ms on jank flush,
+            // otherwise aligned with the 200ms steady-state snapshot rate.
+            int fd = frame_observer.wait_fd();
+            if (fd >= 0) {
+                for (int i = 0; i < 2 && !stopping; ++i) {
+                    pollfd p{fd, POLLIN, 0};
+                    if (poll(&p, 1, 100) > 0) break;
+                }
+            } else {
+                for (int i = 0; i < 2 && !stopping; ++i) usleep(100000);
+            }
         } else {
             // 2.0s standard tick in non-game / idle mode (0 extra idle power)
             for (int i = 0; i < 20 && !stopping; ++i) usleep(100000);
         }
     }
+    match.flush();
+    escort.restore();
+    uclamp_cap.restore();
     if (brain > 0) {
         kill(brain, SIGTERM);
         for (int i = 0; i < 20; ++i) { if (waitpid(brain, nullptr, WNOHANG) == brain) { brain = -1; break; } usleep(100000); }

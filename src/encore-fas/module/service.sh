@@ -2,6 +2,15 @@
 MODPATH=${0%/*}
 C=/data/adb/.config/encore_pixel_cp41
 mkdir -p "$C"
+rm -rf "$C/.pkg-refresh.lock"
+rotate_log() {
+  _sz=$(wc -c < "$1" 2>/dev/null || echo 0)
+  case "$_sz" in ''|*[!0-9]*) _sz=0;; esac
+  [ "$_sz" -gt 524288 ] && mv -f "$1" "$1.old" 2>/dev/null || true
+}
+for _lf in service.log thermal-service.log games-refresh.log; do
+  [ -f "$C/$_lf" ] && rotate_log "$C/$_lf"
+done
 # Runtime services are post-boot only and never restart the vendor HAL.
 for i in $(seq 1 120); do
  [ "$(getprop sys.boot_completed)" = 1 ] && break
@@ -18,7 +27,7 @@ done
 [ -f "$MODPATH/disable" ] && exit 0
 [ -f "$MODPATH/remove" ] && exit 0
 [ -f "$MODPATH/update" ] && exit 0
-[ "$(getprop ro.build.version.sdk)" = 37 ] || { echo 'STARTUP_FAILED Android SDK mismatch' > "$C/status"; exit 1; }
+case "$(getprop ro.build.version.sdk)" in 37|38) ;; *) echo 'STARTUP_FAILED Android SDK mismatch' > "$C/status"; exit 1 ;; esac
 # KernelSU removes customize.sh and README.md after installation. SHA256SUMS
 # covers only persistent runtime files; INSTALL_SHA256SUMS is used by customize.sh.
 if ! (cd "$MODPATH" && sha256sum -c SHA256SUMS) > "$C/startup-check.log" 2>&1; then

@@ -8,6 +8,7 @@ import Settings from '@/views/Settings.vue'
 
 import PixelPreference from '@/views/PixelPreference.vue'
 import FasPreference from '@/views/FasPreference.vue'
+import ThermalPreference from '@/views/ThermalPreference.vue'
 // Setting pages
 import GameSettings from '@/views/GameSettings.vue'
 import LanguageSelection from '@/views/LanguageSelection.vue'
@@ -73,8 +74,21 @@ const routes = [
     component: FasPreference,
     props: { marker: 'disable-fas-rs-advisor', label: 'fas_rs_advisor' },
   },
+  {
+    path: '/settings/thread-escort',
+    name: 'ThreadEscortPreference',
+    component: FasPreference,
+    props: { marker: 'disable-thread-escort', label: 'thread_escort' },
+  },
+  {
+    path: '/settings/uclamp-cap',
+    name: 'UclampCapPreference',
+    component: FasPreference,
+    props: { marker: 'disable-uclamp-cap', label: 'uclamp_cap' },
+  },
 
   { path: '/settings/high_fps', name: 'HighFPS', component: PixelPreference, props: { field: 'high_fps', label: 'high_fps' } },
+  { path: '/settings/thermal', name: 'ThermalPreference', component: ThermalPreference },
   // catch-all route
   {
     path: '/:pathMatch(.*)*',

@@ -1,6 +1,6 @@
 #!/system/bin/sh
 ui_print "Encore Pixel Tensor Android 17 $(sed -n 's/^version=//p' "$MODPATH/module.prop")"
-[ "$(getprop ro.build.version.sdk)" = 37 ] || abort "需要 Android SDK 37 / Android SDK 37 required"
+case "$(getprop ro.build.version.sdk)" in 37|38) ;; *) abort "需要 Android SDK 37/38 / Android SDK 37/38 required" ;; esac
 [ "$ARCH" = arm64 ] || abort "需要 arm64 架构 / arm64 required"
 C=/data/adb/.config/encore_pixel_cp41
 mkdir -p "$C"
@@ -25,6 +25,9 @@ done
 # file empty so older installations do not reintroduce a global fixed target.
 [ -f "$C/fas-targets.conf" ] || : > "$C/fas-targets.conf"
 chmod 600 "$C/fas-targets.conf"
+# Optional per-game fas-rs mode: "<package> powersave|balance|performance".
+[ -f "$C/fas-modes.conf" ] || printf '# <package> powersave|balance|performance\n' > "$C/fas-modes.conf"
+chmod 644 "$C/fas-modes.conf"
 
 # Ask once during installation whether the integrated thermal profile should
 # use its relaxed game ceiling.  This is deliberately kept in the shared
@@ -74,7 +77,7 @@ select_thermal_mode() {
   mv -f "$thermal_tmp" "$C/thermal-relaxed"
   # A previous build may have quarantined only its thermal backend.  A new
   # install gets a fresh discovery attempt after the user makes this choice.
-  rm -f "$C/thermal-disabled"
+  rm -f "$C/thermal-disabled" "$C/thermal-quarantined"
 }
 select_thermal_mode
 [ -d "$MODPATH/state" ] || mkdir -p "$MODPATH/state"

@@ -94,17 +94,45 @@
 
         <div class="bg-surface-container mb-4 p-5 rounded-xl text-on-surface space-y-4">
           <div><p class="text-xs text-on-surface-variant">{{ $t('pixel.foreground_game') }}</p><p class="text-sm break-all allow-copy mt-1">{{ homeStore.foregroundPackage || homeStore.packageName || '—' }}</p></div>
+          <div class="flex justify-between"><span>{{ $t('pixel.live_fps') }}</span><span class="tabular-nums">{{ homeStore.liveFps ? `${homeStore.liveFps.toFixed(1)}${homeStore.targetFps ? ` / ${homeStore.targetFps}` : ''} FPS` : '—' }}</span></div>
           <div class="flex justify-between"><span>{{ $t('pixel.fas') }}</span><span>{{ homeStore.fasDisabled ? $t('common.disabled') : $t('common.enabled') }}</span></div>
           <div class="flex justify-between"><span>{{ $t('pixel.fas_rs_advisor') }}</span><span>{{ homeStore.fasAdvisorDisabled ? $t('common.disabled') : $t('common.enabled') }}</span></div>
+          <div class="flex justify-between"><span>{{ $t('pixel.thread_escort') }}</span><span>{{ homeStore.threadEscortDisabled ? $t('common.disabled') : $t('common.enabled') }}</span></div>
+          <div class="flex justify-between"><span>{{ $t('pixel.uclamp_cap') }}</span><span class="tabular-nums">{{ homeStore.uclampCapDisabled ? $t('common.disabled') : `${$t('common.enabled')} · ${homeStore.topAppUclampMax}` }}</span></div>
           <div class="flex justify-between"><span>{{ $t('pixel.fas_ready') }}</span><span>{{ homeStore.fasReady ? $t('common.enabled') : $t('common.disabled') }}</span></div>
           <div class="flex justify-between"><span>{{ $t('pixel.fas_level') }}</span><span>{{ homeStore.fasLevel >= 0 ? homeStore.fasLevel : '—' }}</span></div>
-          <div class="flex justify-between"><span>{{ $t('pixel.thermal') }}</span><span>{{ $t(`pixel.thermal_${homeStore.thermalStatus}`) }}</span></div>
+          <div>
+            <div class="flex justify-between">
+              <span>{{ $t('pixel.thermal') }}</span>
+              <span>{{ $t(`pixel.thermal_${homeStore.thermalStatus}`) }}<template v-if="homeStore.thermalMode"> · {{ $t(`pixel.thermal_mode_${homeStore.thermalMode}`) }}</template></span>
+            </div>
+            <p v-if="homeStore.thermalNext && homeStore.thermalMode && homeStore.thermalNext !== homeStore.thermalMode" class="text-xs text-primary mt-1 text-right">
+              {{ $t('pixel.thermal_pending_switch', { mode: $t(`pixel.thermal_mode_${homeStore.thermalNext}`) }) }}
+            </p>
+            <p v-if="homeStore.thermalReason" class="text-xs text-red-500 break-all mt-1">{{ homeStore.thermalReason }}</p>
+          </div>
           <div class="flex justify-between"><span>{{ $t('pixel.battery') }}</span><span>{{ homeStore.batteryC || '—' }} °C</span></div>
           <div><p class="text-xs text-on-surface-variant">{{ $t('pixel.fps_policy') }}</p><p class="text-sm mt-1">{{ $t(homeStore.defaultDisabled ? 'pixel.fps_released' : 'pixel.fps_original') }}</p></div>
           <h2 class="text-sm font-medium">{{ $t('pixel.votes') }} · MHz</h2>
           <table class="w-full text-sm"><thead class="text-xs text-on-surface-variant"><tr><th></th><th>{{ $t('pixel.vote') }}</th><th>{{ $t('pixel.current') }}</th><th>{{ $t('pixel.maximum') }}</th></tr></thead>
             <tbody><tr v-for="node in homeStore.nodes" :key="node.name"><td class="py-2 whitespace-nowrap">{{ node.name }}</td><td v-for="(v,i) in node.values" :key="i" class="text-center tabular-nums">{{ v }}</td></tr></tbody>
           </table>
+        </div>
+
+        <div v-if="homeStore.matchHistory.length" class="bg-surface-container mb-4 p-5 rounded-xl text-on-surface space-y-3">
+          <h2 class="text-sm font-medium">{{ $t('pixel.recent_matches') }}</h2>
+          <div v-for="(m, idx) in homeStore.matchHistory" :key="idx" class="border-t border-outline-variant/30 pt-3 first:border-t-0 first:pt-0 text-xs space-y-1">
+            <div class="flex justify-between gap-2">
+              <span class="font-medium text-on-surface truncate">{{ m.package }}</span>
+              <span class="text-on-surface-variant shrink-0 tabular-nums">{{ Math.round(m.duration_s) }}s</span>
+            </div>
+            <div class="flex flex-wrap gap-x-3 gap-y-1 text-on-surface-variant tabular-nums">
+              <span>{{ $t('pixel.match_fps', { avg: m.avg_fps, min: m.min_fps, target: m.target_fps }) }}</span>
+              <span>{{ $t('pixel.match_temp', { temp: m.max_temp_c }) }}</span>
+              <span v-if="m.lite_pct > 0">Lite {{ m.lite_pct }}%</span>
+              <span v-if="m.charging">⚡</span>
+            </div>
+          </div>
         </div>
         <!-- Support Me Button -->
         <RippleComponent

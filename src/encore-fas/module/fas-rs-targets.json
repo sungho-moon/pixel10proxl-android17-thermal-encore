@@ -54,6 +54,15 @@
     30,
     60
   ],
+  "com.netease.sky": [
+    30,
+    60
+  ],
+  "com.proxima.dfm": [
+    60,
+    90,
+    120
+  ],
   "com.pubg.imobile": [
     60,
     90,
@@ -79,6 +88,11 @@
     90,
     120
   ],
+  "com.tencent.tmgp.dfm": [
+    60,
+    90,
+    120
+  ],
   "com.tencent.tmgp.pubgmhd": [
     60,
     90,
@@ -89,5 +103,9 @@
     60,
     90,
     120
+  ],
+  "com.tgc.sky.android": [
+    30,
+    60
   ]
 }

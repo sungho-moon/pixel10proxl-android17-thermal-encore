@@ -35,30 +35,42 @@ fn run() -> anyhow::Result<()> {
     let mut controller = Controller::new()?;
     controller.init_game(pid, &extension);
     let mut state = ControllerState { controller, params: policy::ControllerParams::default(), target_fps_offset: 0.0, usage_sample_timer: Instant::now() };
-    let mut config = Config::new();
+    let margin = std::env::var("PIXEL_FAS_MARGIN").ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0);
+    let mut config = Config::with_margin(margin);
     let mut emit = Instant::now();
     let mut last_frame = Instant::now();
     let mut seq = 0_u64;
     let mut out = io::BufWriter::new(io::stdout().lock());
     while running.load(Ordering::Relaxed) {
         if process_start(pid).ok() != Some(start) { break; }
+        let mut updated = false;
         if let Some((observed, interval)) = analyzer.recv_timeout(Duration::from_millis(100)) {
-            if observed != pid { continue; }
-            last_frame = Instant::now();
-            buffer.push_frametime(interval, &extension);
+            if observed == pid {
+                last_frame = Instant::now();
+                buffer.push_frametime(interval, &extension);
+                updated = true;
+            }
         } else {
             buffer.additional_frametime(&extension);
+            updated = true;
         }
+        // Warm-up scales with the target so 30/60 FPS games enter the loop
+        // after roughly half a second instead of waiting for 60 frames.
+        let warmup = buffer.target_fps_state.target_fps.map_or(60, |t| (t as usize / 2).clamp(15, 60));
         let ready = buffer.state.working_state == buffer::BufferWorkingState::Usable
             && last_frame.elapsed() < Duration::from_millis(500)
-            && buffer.frametime_state.frametimes.len() >= 60
+            && buffer.frametime_state.frametimes.len() >= warmup
             && buffer.target_fps_state.target_fps.is_some();
-        if ready {
+        let mut jank_flush = false;
+        if ready && updated {
             if let Some((delta, janked)) = policy::controll::calculate_control(&buffer, &mut config, Mode::Balance, &mut state, 0.0) {
                 state.controller.fas_update_freq(delta, janked);
+                if janked && emit.elapsed() >= Duration::from_millis(30) {
+                    jank_flush = true;
+                }
             }
         }
-        if emit.elapsed() >= Duration::from_millis(200) {
+        if jank_flush || emit.elapsed() >= Duration::from_millis(200) {
             emit = Instant::now(); seq += 1;
             let requests = if ready { file_handler::snapshot() } else { Vec::new() };
             let fps = buffer.frametime_state.current_fps_long;

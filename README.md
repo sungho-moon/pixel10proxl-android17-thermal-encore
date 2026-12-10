@@ -17,7 +17,17 @@
 
 ## 本地实验分支
 
-`experiment/fas-rs-backend` 提供 `0.8.5-fasrs-preview4`：集成固定版本的上游 fas-rs 4.9.1 与 eBPF（frame-analyzer）帧采集管道，加入自动目标切换滞回（3 FPS 滞回带与 2 秒稳定确认）并保留帧缓冲。
+`experiment/fas-rs-backend` 当前为 `0.9.0-preview1`（已通过 Pixel 10 Pro XL Android 17 SDK 37 与 Android 18 Beta 1 DP21 实机验证）：
+
+- **Android 17 / 18（SDK 37 & 38）前瞻兼容**：模块安装、温控校验与原生控制器均已支持 SDK 37/38；`libgui.so` 动态 ELF 符号解析实机适配 Android 18 Beta 1 新偏移（`0x16fe10`）。
+- **事件驱动 `poll()` + 30ms Jank 即时唤醒**：`pixel-fas-rs-bridge` 检测到掉帧 Jank 时立刻向管道冲刷快照，`pixel-control` 通过 `poll(pipefd)` 毫秒级唤醒调频；稳态保持 200ms 节流，兼顾响应与功耗。
+- **轻量级关键线程护航（`ThreadEscort`）**：通过 `SYS_sched_setattr` 对前台游戏最活跃的 Top 3 线程施加 `uclamp.min`（`256/384/512`），并自动回收派生子线程继承的 `uclamp.min`，不写任何频率节点，退出 100% 恢复。
+- **GPU 独立负载感知 + 稳态柔性压频（`SoftUclampCap`）**：根据 `34f00000.gpu0/cur_freq` 独立决定 GPU 提频档位；帧率持续锁满且温度 ≥ 37°C 时轻度限制 `top-app/cpu.uclamp.max = 85`，遇掉帧或外部写入立即让权恢复。
+- **Hybrid Mount 自适应与 Metamodule 自动恢复**：无 VFS 内核驱动时自动切换至 `magic` 模式；补装 Metamodule 重启后自动解除 `no_metamodule` 隔离状态。
+- **热路径与日常待机优化**：缓存 `gamelist.json` 与 sysfs 频点表、去除状态文件多余 `fsync`、息屏跳过 `dumpsys activity`、3 秒切小窗宽限期保活 eBPF、充电时过热降档提前至 43.5°C、支持自定义 `fas-modes.conf` / 外部 `fas-rs-targets.json` 与对局遥测 `match-history.jsonl`。
+- **WebUI 全链路控制**：新增实时 FPS、温控档位一键切换（放宽/原厂）、关键线程护航与稳态压频开关、单游戏性能模式/自定义候选帧率编辑、最近对局记录与一键导出诊断日志。
+
+历史 `0.8.5-fasrs-preview4` 基线说明：集成固定版本的上游 fas-rs 4.9.1 与 eBPF（frame-analyzer）帧采集管道，加入自动目标切换滞回（3 FPS 滞回带与 2 秒稳定确认）并保留帧缓冲。
 
 - **实机运行表现**：已在 Pixel 10 Pro XL（Android 17 SDK 37）实机刷入并完成真实对局（三角洲行动 / 和平精英）全链路验证。`pixel-fas-rs-bridge` 通过 eBPF 稳定采帧并与主控制器闭环联动，120 FPS 目标档位下稳态帧率 118.5 ~ 119.8 FPS；集成温控自动适配 Hybrid Mount VFS 挂载，39.6°C ~ 40.5°C 下 GPU 上限释放至 921 ~ 998 MHz，CPU/GPU/DSU/IRM 四域按需梯级提升与平滑回落。
 - **双速率动态轮询（Dual-rate Polling）**：游戏运行态循环休眠自适应压缩至 200ms（与 fas-rs 桥接器的 200ms 发射频率对齐），卡顿与掉帧调频响应延迟缩短 10 倍；日常待机保持 2.0 秒低频巡检，待机功耗 0 增加。

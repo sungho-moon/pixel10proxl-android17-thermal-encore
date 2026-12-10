@@ -56,6 +56,6 @@ chmod 0600 "$MODDIR/state/config.env.new" &&
 cp -fp "$MODDIR/state/config.env" "$MODDIR/expected.env"
 printf '%s\n' "$config_name" > "$MODDIR/config-name"
 printf '%s\n' discovered > "$MODDIR/state/discovery"
-rm -f "$MODDIR/state/blocked-reason" "$(pgt_marker_dir)/thermal-disabled"
+rm -f "$MODDIR/state/blocked-reason" "$(pgt_marker_dir)/thermal-disabled" "$(pgt_marker_dir)/thermal-quarantined"
 chmod 0600 "$MODDIR/state/config.env" "$MODDIR/expected.env"
 pgt_log "$MODDIR" "discovered_config=$config_name changes=57 fingerprint=$fingerprint"

@@ -9,7 +9,8 @@ pub mod config {
     #[derive(Clone, Copy)]
     pub enum Mode { Balance }
     impl Config {
-        pub fn new() -> Self { Self { mode: ModeConfig { margin_fps: MarginFps::BaseOnly(1.0) } } }
+        pub fn new() -> Self { Self::with_margin(1.0) }
+        pub fn with_margin(margin: f64) -> Self { Self { mode: ModeConfig { margin_fps: MarginFps::BaseOnly(margin.clamp(0.0, 5.0)) } } }
         pub fn mode_config(&mut self, _: Mode) -> &ModeConfig { &self.mode }
     }
 }

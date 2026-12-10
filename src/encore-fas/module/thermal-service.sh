@@ -26,7 +26,15 @@ snapshot=$(dumpsys thermalservice 2>/dev/null)
 ready=0; printf '%s\n' "$snapshot" | grep -q 'HAL Ready: true' && ready=1
 override=unknown; printf '%s\n' "$snapshot" | grep -q 'IsStatusOverride: false' && override=false
 if [ "$actual" != "$expected" ] || [ "$hal" != running ] || [ "$ready" != 1 ] || [ "$override" != false ]; then
-  pgt_quarantine "$MODDIR" "thermal_verification_failed:$CONFIG_NAME:$hal:$ready:$override"
+  _why="thermal_verification_failed:$CONFIG_NAME:$hal:$ready:$override"
+  if [ "$mode" = game ] && [ "$actual" = "$STOCK_SHA" ]; then
+    if [ ! -e /data/adb/metamodule ]; then
+      _why="thermal_mount_missing:no_metamodule:$CONFIG_NAME"
+    elif [ -f /data/adb/hybrid-mount/run/state.json ] && grep -q '"vfs_error"' /data/adb/hybrid-mount/run/state.json 2>/dev/null; then
+      _why="thermal_mount_skipped:hybrid_mount_vfs:$CONFIG_NAME"
+    fi
+  fi
+  pgt_quarantine "$MODDIR" "$_why"
   exit 0
 fi
 {
@@ -38,5 +46,5 @@ fi
   printf '%s\n' 'hal_ready=true' 'status_override=false' 'integrated=true'
 } > "$MODDIR/state/runtime.env"
 chmod 0600 "$MODDIR/state/runtime.env"
-rm -f "$MODDIR/state/pending-boot"
+rm -f "$MODDIR/state/pending-boot" "$C/thermal-quarantined"
 pgt_log "$MODDIR" "thermal_verified=$mode config=$CONFIG_NAME"
