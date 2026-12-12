@@ -24,5 +24,6 @@ int main() {
     assert(!parse_fas_rs("FASRS1 100 200 10000 2 120 118000 1 2 0 1 0 2",100,200,10001,0,s));
     assert(!parse_fas_rs("FASRS1 100 200 10000 2 120 118000 1 1 0 -1",100,200,10001,0,s));
     assert(parse_fas_rs("FASRS1 100 200 10000 2 0 0 0 0",100,200,10001,0,s) && !s.ready && s.cpu.empty());
+    assert(parse_fas_rs("FASRS1 100 200 10000 3 144 143500 1 1 0 1000000",100,200,10001,2,s) && s.target==144 && s.ready);
     std::cout << "FASRS_PROTOCOL PASS\n";
 }

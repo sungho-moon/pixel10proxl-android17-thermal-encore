@@ -132,6 +132,13 @@ impl Buffer {
 
         self.frametime_state.frametimes.push_front(d);
         self.try_calculate(extension);
+        let warmup = self
+            .target_fps_state
+            .target_fps
+            .map_or(60, |t| (t as usize / 2).clamp(15, 60));
+        if self.frametime_state.frametimes.len() >= warmup {
+            self.try_usable();
+        }
     }
 
     fn try_calculate(&mut self, extension: &Extension) {
@@ -144,7 +151,7 @@ impl Buffer {
 
     pub fn try_usable(&mut self) {
         if self.state.working_state == BufferWorkingState::Unusable
-            && self.state.working_state_timer.elapsed() >= Duration::from_secs(1)
+            && self.state.working_state_timer.elapsed() >= Duration::from_millis(500)
         {
             self.state.working_state = BufferWorkingState::Usable;
         }

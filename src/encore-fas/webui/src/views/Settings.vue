@@ -65,7 +65,7 @@ const entries=[
   {path:'/settings/fas-advisor',title:'pixel.fas_rs_advisor',description:'pixel.fas_rs_advisor_desc',icon:Tune},
   {path:'/settings/thread-escort',title:'pixel.thread_escort',description:'pixel.thread_escort_desc',icon:Tune},
   {path:'/settings/uclamp-cap',title:'pixel.uclamp_cap',description:'pixel.uclamp_cap_desc',icon:Feather},
-  {path:'/settings/language',title:'settings_page.language.title',description:'settings_page.language.title',icon:Language},
+  {path:'/settings/language',title:'settings_page.language.title',description:'settings_page.language.description',icon:Language},
   {path:'/settings/log_level',title:'settings_page.log_level.title',description:'settings_page.log_level.description',icon:Text},
 ]
 </script>

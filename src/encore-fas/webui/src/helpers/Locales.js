@@ -26,29 +26,42 @@ export function getTranslation(key, params) {
 }
 
 /**
- * Gets the preferred language based on user preference or browser detection
+ * Gets the preferred language based on per-module saved preference or browser detection.
+ * @param {string|null} [savedModuleLanguage] - Language read from module config (when in KSU WebUI)
+ * @param {boolean} [useModuleStorage] - Whether module config is the source of truth
  */
-export async function getPreferredLanguage() {
-  // First check for user's saved preference
-  const savedLanguage = localStorage.getItem('preferred-language')
+export async function getPreferredLanguage(savedModuleLanguage = null, useModuleStorage = false) {
+  const savedLanguage = useModuleStorage
+    ? savedModuleLanguage
+    : localStorage.getItem('encore-pixel-ui-language')
+
+  if (savedLanguage === 'system') {
+    const detectedLocale = detectBrowserLocale()
+    const hasTranslationFile = await checkLanguageFile(detectedLocale)
+    return {
+      locale: hasTranslationFile ? detectedLocale : 'en',
+      isUserPreference: false,
+      needsPrompt: false,
+    }
+  }
 
   if (savedLanguage && languages[savedLanguage]) {
     const hasTranslationFile = await checkLanguageFile(savedLanguage)
     if (hasTranslationFile) {
-      return { locale: savedLanguage, isUserPreference: true }
+      return { locale: savedLanguage, isUserPreference: true, needsPrompt: false }
     }
   }
 
-  // If no saved preference or file missing, detect from browser
+  // First open for this module (no saved module language yet): detect browser locale as preview
   const detectedLocale = detectBrowserLocale()
   const hasTranslationFile = await checkLanguageFile(detectedLocale)
 
   if (hasTranslationFile) {
-    return { locale: detectedLocale, isUserPreference: false }
+    return { locale: detectedLocale, isUserPreference: false, needsPrompt: true }
   }
 
   // Fallback to English if detected language file doesn't exist
-  return { locale: 'en', isUserPreference: false }
+  return { locale: 'en', isUserPreference: false, needsPrompt: true }
 }
 
 /**

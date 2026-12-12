@@ -17,12 +17,12 @@
       "androidSDK": "Android SDK"
     },
     "support_button": {
-      "title": "支持开发",
-      "description": "Encore Tweaks 对所有人永远免费。如果你觉得好用，可以通过捐赠来表达你的支持。"
+      "title": "上游开源致谢",
+      "description": "本项目基于 Encore Tweaks（Rem01Gaming）与 fas-rs / frame-analyzer（shadow3aaa）适配，点击访问上游 Encore 仓库。"
     },
     "learn_encore": {
-      "title": "了解 Encore",
-      "description": "了解如何使用 Encore Tweaks 及其功能。"
+      "title": "GitHub 项目主页与文档",
+      "description": "查看 Pixel 10 Tensor 适配说明、更新日志、最新版本与问题反馈。"
     }
   },
   "toast": {
@@ -53,7 +53,8 @@
       "description": "为所有游戏默认启用轻量模式"
     },
     "language": {
-      "title": "语言"
+      "title": "语言",
+      "description": "选择 WebUI 界面显示语言"
     },
     "device_mitigation": {
       "title": "设备兼容模式",
@@ -109,7 +110,13 @@
     "follow_system": "跟随系统"
   },
   "log_level_selection": {
-    "title": "日志级别"
+    "title": "日志级别",
+    "level_0": "严重 (Critical)",
+    "level_1": "错误 (Error)",
+    "level_2": "警告 (Warning)",
+    "level_3": "信息 (Info)",
+    "level_4": "调试 (Debug)",
+    "level_5": "追踪 (Trace)"
   },
   "lite_mode": {
     "title": "轻量模式",
@@ -224,6 +231,6 @@
     "game_lite_desc": "此游戏使用较低的频率请求。",
     "save_error": "保存失败，改动未生效。请重新加载后再试。",
     "health": "控制器 / 原生监听",
-    "supported": "Pixel Tensor · Android 17 / 18"
+    "supported": "Pixel 10 系列 (Tensor G5) · Android 17 / 18"
   }
 }

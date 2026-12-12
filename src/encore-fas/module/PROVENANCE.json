@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/Rem01Gaming/encore",
-  "version": "0.8.5-fasrs-preview4",
-  "commit": "v0.7.4-qpr3-android17 + local WebUI/FAS/thermal merge",
+  "version": "0.9.0",
+  "commit": "v0.9.0 Android 17/18 + eBPF fas-rs + ThreadEscort + SoftUclampCap + thermal auto",
   "rapidjson": "24b5e7a8b27f42fa16b96fc70aade9106cf7102f",
   "spdlog": "1685e694c5cd8328280c48f8b94b1281c17c6fee",
   "ndk": "r30",
@@ -9,10 +9,10 @@
   "binder_resolver_apk_sha256": "beb99604cf31649102ebc9174e35250087f44296dfca1622846e5c5cefc8c20c",
   "binaries": {
     "encored": "174e00ca15bffd150673177bbc8a56dc709ea3e4874b58b7c02e1266bdaf37d9",
-    "pixel-control": "4337432259845e78138f112ca97d4b35c4872f8176c67c1a19d24ebc68ec410d",
+    "pixel-control": "d1cc1ab55fdbad1acc12aff620c67e218955f91bfdfa6742c883e22cc55c64b1",
     "guardian": "fc09f45c69822352d8b1d339d9cbb7054640ceaa2ea9c86f06881df513325435",
-    "thermal-profile-builder": "d301409722924af24dc954c77d087c37e898efd1344f93968c3633c43cd663ff",
-    "pixel-fas-rs-bridge": "4f47818af5aeac78383e938403926de04f2febb2cefe73d855440ce5fc1a8658"
+    "thermal-profile-builder": "d43e4661f337dd7ded04b7913f1473c54ba7329c3140d3cf12632b4575f8f6e2",
+    "pixel-fas-rs-bridge": "835660b00cd94e9f79e4b0fb77b0e2da1953cf2143930b025e59003a737008ab"
   },
   "frame_feedback": {
     "type": "Experimental separately linked upstream fas-rs v4.9.1 bridge",
@@ -32,7 +32,7 @@
     "integrated": true,
     "source": "src/thermal-auto",
     "discovery": "runtime Thermal JSON schema discovery with native RapidJSON builder",
-    "selection": "volume up relaxed game ceiling, volume down stock ceiling, ten-second default relaxed",
+    "selection": "volume up relaxed game ceiling, volume down stock ceiling, five-second default relaxed",
     "fail_closed": "thermal overlay quarantines independently; Encore frequency controller remains available"
   },
   "thread_frame_probe": {

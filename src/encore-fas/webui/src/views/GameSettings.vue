@@ -221,17 +221,12 @@ const liteModeSwitchValue = computed(() => {
 watch(
   () => route.params.packageName,
   (newPackageName, oldPackageName) => {
-    if (newPackageName && newPackageName !== oldPackageName) {
+    if (newPackageName && newPackageName !== oldPackageName && oldPackageName !== undefined) {
       loadAppData(newPackageName)
     }
   },
-  { immediate: true },
 )
 
-onMounted(async () => {
-  await loadGlobalConfig()
-  loadAppData()
-})
 onActivated(async () => {
   await encoreConfigStore.loadConfig()
   await loadGlobalConfig()

@@ -1,6 +1,6 @@
 id=encore_pixel_cp41
 name=Encore Pixel Tensor
-version=0.9.0-preview1
-versionCode=900
+version=0.9.0
+versionCode=901
 author=Rem01Gaming (upstream), Pixel Tensor adaptation
-description=Device-independent Android 17/18 controller with integrated Thermal JSON discovery, runtime frequency discovery, eBPF fas-rs feedback, and critical-thread uclamp escort.
+description=Pixel 10 series (Tensor G5) Android 17/18 game scheduler with integrated Thermal JSON discovery, eBPF fas-rs feedback, and critical-thread uclamp escort.

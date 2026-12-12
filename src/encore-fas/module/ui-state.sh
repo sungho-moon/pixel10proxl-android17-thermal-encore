@@ -27,7 +27,7 @@ for f in controller.pid brain.pid; do
  PID=$(cat "$C/$f" 2>/dev/null)
  case "$PID" in ''|*[!0-9]*) OK=0; continue;; esac
  case "$f" in controller.pid) WANT="$M/bin/pixel-control";; *) WANT="$M/bin/encored";; esac
- [ "$(readlink /proc/$PID/exe)" = "$WANT" ] || OK=0
+ [ "$(readlink /proc/$PID/exe 2>/dev/null)" = "$WANT" ] || OK=0
  printf '%s=%s\n' "$f" "$PID"
 done
 [ "$AGE" -ge 0 ] && [ "$AGE" -le 8 ] || OK=0
@@ -43,8 +43,8 @@ printf 'fas_advisor_disabled=%s\n' "$( [ -f "$C/disable-fas-rs-advisor" ] && ech
 printf 'thread_escort_disabled=%s\n' "$( [ -f "$C/disable-thread-escort" ] && echo 1 || echo 0 )"
 printf 'uclamp_cap_disabled=%s\n' "$( [ -f "$C/disable-uclamp-cap" ] && echo 1 || echo 0 )"
 printf 'top_app_uclamp_max=%s\n' "$(cat /dev/cpuctl/top-app/cpu.uclamp.max 2>/dev/null | head -n 1)"
-if [ -f "$C/thermal-disabled" ]; then printf 'thermal_status=disabled\n';
-elif [ -f "$C/thermal-quarantined" ]; then printf 'thermal_status=quarantined\n';
+if [ -f "$C/thermal-quarantined" ]; then printf 'thermal_status=quarantined\n';
+elif [ -f "$C/thermal-disabled" ]; then printf 'thermal_status=disabled\n';
 elif [ -f "$M/state/runtime.env" ]; then printf 'thermal_status=active\n';
 else printf 'thermal_status=unverified\n'; fi
 printf 'thermal_reason=%s\n' "$(sed -n 's/^quarantined=//p' "$C/thermal-quarantined" 2>/dev/null | head -n 1)"
@@ -56,9 +56,11 @@ printf 'last_match=%s\n' "$(tail -n 1 "$C/match-history.jsonl" 2>/dev/null)"
 printf 'default_fps_disabled=%s\n' "$(getprop debug.graphics.game_default_frame_rate.disabled)"
 for id in 0 2 5 7; do
  D=/sys/devices/system/cpu/cpufreq/policy$id
- printf 'CPU_%s=%s,%s,%s\n' "$id" "$(cat "$D/vote_manager/debug_min_freq")" "$(cat "$D/scaling_cur_freq")" "$(cat "$D/scaling_max_freq")"
+ [ -d "$D" ] || continue
+ printf 'CPU_%s=%s,%s,%s\n' "$id" "$(cat "$D/vote_manager/debug_min_freq" 2>/dev/null)" "$(cat "$D/scaling_cur_freq" 2>/dev/null)" "$(cat "$D/scaling_max_freq" 2>/dev/null)"
 done
 for id in 34f00000.gpu0 200c0780.dsufreq irm_gmc_freq; do
  D=/sys/class/devfreq/$id
- printf '%s=%s,%s,%s\n' "$id" "$(cat "$D/vote_manager/debug_min_freq")" "$(cat "$D/cur_freq")" "$(cat "$D/max_freq")"
+ [ -d "$D" ] || continue
+ printf '%s=%s,%s,%s\n' "$id" "$(cat "$D/vote_manager/debug_min_freq" 2>/dev/null)" "$(cat "$D/cur_freq" 2>/dev/null)" "$(cat "$D/max_freq" 2>/dev/null)"
 done

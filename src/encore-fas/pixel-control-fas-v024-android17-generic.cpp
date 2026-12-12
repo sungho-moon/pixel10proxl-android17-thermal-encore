@@ -154,6 +154,7 @@ static bool elf_queuebuffer_offset(const char* filename, std::string& offset_tex
 static int configured_target(const std::string& package) {
     static std::string cached_path;
     static long long cached_sec = -1, cached_nsec = -1, cached_size = -1;
+    static ino_t cached_ino = 0;
     static std::unordered_map<std::string, int> cached_targets;
 
     const std::string path = cfg + "/gamelist.json";
@@ -161,10 +162,12 @@ static int configured_target(const std::string& package) {
     if (stat(path.c_str(), &st) != 0) {
         cached_targets.clear();
         cached_sec = cached_nsec = cached_size = -1;
+        cached_ino = 0;
         return 0;
     }
     if (path != cached_path || st.st_mtim.tv_sec != cached_sec
-        || st.st_mtim.tv_nsec != cached_nsec || st.st_size != cached_size) {
+        || st.st_mtim.tv_nsec != cached_nsec || st.st_size != cached_size
+        || st.st_ino != cached_ino) {
         cached_targets.clear();
         const std::string games = readstr(path);
         const std::regex entry("\\\"([^\\\"]+)\\\"\\s*:\\s*\\{[^}]*\\\"target_fps\\\"\\s*:\\s*(\\d+)\\s*[,}]");
@@ -179,6 +182,7 @@ static int configured_target(const std::string& package) {
         cached_sec = st.st_mtim.tv_sec;
         cached_nsec = st.st_mtim.tv_nsec;
         cached_size = st.st_size;
+        cached_ino = st.st_ino;
     }
     auto it = cached_targets.find(package);
     return it == cached_targets.end() ? 0 : it->second;
@@ -215,9 +219,10 @@ static void log(const std::string& s) {
     if (stat(log_path.c_str(), &st) == 0 && st.st_size > 512 * 1024) {
         rename(log_path.c_str(), (log_path + ".old").c_str());
     }
+    std::string msg = s;
+    while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r')) msg.pop_back();
     FILE* f = fopen(log_path.c_str(), "a");
-    if (f) { fprintf(f, "%ld %s\n", monotime(), s.c_str()); fclose(f); }
-    fprintf(stderr, "%s\n", s.c_str());
+    if (f) { fprintf(f, "%ld %s\n", monotime(), msg.c_str()); fclose(f); }
 }
 static int smooth_thermal_cap(int current, long temp) {
     if (current < 0 || current > 3) current = 3;
@@ -227,7 +232,6 @@ static int smooth_thermal_cap(int current, long temp) {
     if (current == 0 && temp <= 410) return 1;
     if (current <= 1 && temp <= 400) return 2;
     if (current <= 2 && temp <= 390) return 3;
-    if (temp >= 430) return 0;
     if (temp >= 420) return std::min(current, 0);
     if (temp >= 410) return std::min(current, 1);
     if (temp >= 400) return std::min(current, 2);
@@ -308,7 +312,9 @@ public:
     bool save() {
         std::ostringstream s; s << boot << '\n';
         for (const auto& n : nodes) s << n.original << ' ' << n.last << ' ' << n.active << ' ' << n.blocked << ' ' << n.prior << '\n';
-        return atomicfile(journal, s.str());
+        // Journal is only consumed within the same boot (sysfs resets on reboot),
+        // so atomic rename without fsync protects against process crashes without stalling gameplay IO.
+        return atomicfile(journal, s.str(), false);
     }
     bool recover() {
         if (access(journal.c_str(), F_OK) != 0) return true;
@@ -382,9 +388,10 @@ public:
         }
         return max_level;
     }
-    bool apply(bool lite, int boost_level = 0, const std::map<int, long>* upstream = nullptr, int thermal_cap = 3, int milli_fps = 0, int target_fps = 0) {
+    bool apply(bool lite, int boost_level = 0, const std::map<int, long>* upstream = nullptr, int thermal_cap = 3, int milli_fps = 0, int target_fps = 0, bool allow_gpu_lift = true) {
         int computed_boost = !lite ? derived_boost(upstream) : 0;
         int effective_boost = std::min(std::max(boost_level, computed_boost), thermal_cap);
+        size_t readable = 0;
         for (auto& n : nodes) {
             if (n.blocked) {
                 long cur = number(n.path);
@@ -393,20 +400,25 @@ public:
                     save();
                     log("RE-ENGAGE unblocked node " + n.path);
                 } else {
+                    if (cur >= 0) ++readable;
                     continue;
                 }
             }
             long cur = number(n.path), ceiling = number(n.maximum);
-            if (cur < 0 || ceiling < 0) { restore(); return false; }
+            if (cur < 0 || ceiling < 0) {
+                log("TRANSIENT READ SKIP " + n.path);
+                continue;
+            }
+            ++readable;
             if (n.active && cur != n.last) { n.active = false; n.blocked = true; save(); log("YIELD external writer " + n.path); continue; }
             if (!n.active) n.original = cur;
             int node_boost = effective_boost;
             if (!lite && n.path.find("34f00000.gpu0") != std::string::npos) {
                 long gpu_cur = number("/sys/class/devfreq/34f00000.gpu0/cur_freq");
-                if (gpu_cur > 0 && gpu_cur < n.full && node_boost >= 2) {
-                    // GPU is lightly loaded; avoid wasting GPU power on CPU-only pressure.
+                if (gpu_cur > 0 && gpu_cur <= n.full && node_boost >= 2) {
+                    // GPU is sitting at baseline floor; avoid jumping GPU on CPU-only pressure.
                     node_boost = 1;
-                } else if (gpu_cur >= staged_floor(n, 2) && target_fps > 0 && milli_fps > 0
+                } else if (allow_gpu_lift && gpu_cur >= staged_floor(n, 2) && target_fps > 0 && milli_fps > 0
                            && milli_fps < (target_fps - 2) * 1000) {
                     // GPU is running near high OPP while missing target FPS; lift GPU independently.
                     node_boost = std::min(thermal_cap, std::max(node_boost, 2) + 1);
@@ -433,11 +445,18 @@ public:
             n.prior = cur;
             n.last = want; n.active = true;
             if (!save()) { restore(); return false; }
-            if (!writeval(n.path, want)) { log("WRITE FAILED " + n.path); restore(); return false; }
+            if (!writeval(n.path, want)) {
+                long after = number(n.path);
+                if (after >= 0 && after != n.original) { n.last = after; n.prior = after; }
+                log("WRITE FAILED " + n.path + " readback=" + std::to_string(after));
+                restore();
+                return false;
+            }
             n.prior = want;
             if (!save()) { restore(); return false; }
             log("APPLY " + n.path + "=" + std::to_string(want));
         }
+        if (readable == 0 && !nodes.empty()) { restore(); return false; }
         return true;
     }
     static bool can_write(const std::string& path) {
@@ -470,9 +489,13 @@ static std::string capture(const std::vector<std::string>& args, int seconds = 2
     pid_t pid = fork();
     if (pid < 0) { close(p[0]); close(p[1]); return ""; }
     if (pid == 0) {
-        setpgid(0, 0); dup2(p[1], STDOUT_FILENO);
-        int nullfd = open("/dev/null", O_WRONLY); dup2(nullfd, STDERR_FILENO);
-        close(p[0]); close(p[1]);
+        setpgid(0, 0);
+        if (p[1] != STDOUT_FILENO) { dup2(p[1], STDOUT_FILENO); close(p[1]); }
+        close(p[0]);
+        int nullfd = open("/dev/null", O_WRONLY);
+        if (nullfd >= 0) {
+            if (nullfd != STDERR_FILENO) { dup2(nullfd, STDERR_FILENO); close(nullfd); }
+        }
         std::vector<char*> av; for (const auto& a : args) av.push_back(const_cast<char*>(a.c_str())); av.push_back(nullptr);
         execv(av[0], av.data()); _exit(127);
     }
@@ -576,7 +599,7 @@ public:
         if (current == "true" || current == "1") return true; // Already disabled by its owner.
         if (!enabled(current)) { blocked = true; log("FRAME_POLICY unknown original; skip"); return true; }
         if (!tx) tx = io.resolve();
-        if (!tx) { log("FRAME_POLICY transaction unavailable"); return false; }
+        if (!tx) { blocked = true; save(); log("FRAME_POLICY transaction unavailable; degraded"); return true; }
         original = current; active = true;
         if (!save()) { active = false; return false; }
         if (!io.toggle(tx, false)) { log("FRAME_POLICY APPLY FAILED"); return false; }
@@ -609,14 +632,40 @@ static Scene scene() {
         if (line.find("topResumedActivity=") != std::string::npos && line.find("ActivityRecord{") != std::string::npos) { fallback = line; break; }
     }
     auto slash = fallback.find('/');
+    int target_user = -1;
     if (slash != std::string::npos) {
         auto space = fallback.rfind(' ', slash);
-        if (space != std::string::npos) out.package = fallback.substr(space + 1, slash - space - 1);
+        if (space != std::string::npos) {
+            std::string candidate = fallback.substr(space + 1, slash - space - 1);
+            if (!candidate.empty()) out.package = candidate;
+            // Parse optional Android user ID token "u<N>" preceding "<pkg>/...".
+            if (space >= 2) {
+                auto prev_space = fallback.rfind(' ', space - 1);
+                if (prev_space != std::string::npos && prev_space + 2 < space && fallback[prev_space + 1] == 'u') {
+                    const std::string utok = fallback.substr(prev_space + 2, space - prev_space - 2);
+                    if (!utok.empty() && std::all_of(utok.begin(), utok.end(), [](unsigned char c) { return c >= '0' && c <= '9'; })) {
+                        target_user = std::atoi(utok.c_str());
+                    }
+                }
+            }
+        }
     }
     if (out.package != "NULL") {
-        std::istringstream pids(capture({"/system/bin/pidof", out.package})); pids >> out.pid;
-        std::istringstream status(readstr("/proc/" + std::to_string(out.pid) + "/status"));
-        while (std::getline(status, line)) if (line.rfind("Uid:", 0) == 0) { std::istringstream u(line.substr(4)); u >> out.uid; }
+        std::istringstream pids(capture({"/system/bin/pidof", out.package}));
+        int cand = 0;
+        while (pids >> cand) {
+            if (cand <= 0) continue;
+            int cand_uid = -1;
+            std::istringstream status(readstr("/proc/" + std::to_string(cand) + "/status"));
+            while (std::getline(status, line)) {
+                if (line.rfind("Uid:", 0) == 0) { std::istringstream u(line.substr(4)); u >> cand_uid; break; }
+            }
+            if (cand_uid < 0) continue;
+            if (out.pid == 0) { out.pid = cand; out.uid = cand_uid; }
+            if (target_user >= 0 && cand_uid / 100000 == target_user) {
+                out.pid = cand; out.uid = cand_uid; break;
+            }
+        }
     }
     return out;
 }
@@ -654,16 +703,25 @@ struct PixelSchedAttr {
     uint32_t sched_util_max;
 };
 class ThreadEscort {
+    static constexpr uint64_t FLAG_RESET_ON_FORK = 0x01;
     static constexpr uint64_t FLAG_KEEP_ALL = 0x08 | 0x10;
     static constexpr uint64_t FLAG_UCLAMP_MIN = 0x20;
+    // Odd sentinel floors avoid colliding with Android PowerHAL / ADPF round hints (256/384/512).
+    static constexpr uint32_t SENTINEL_LITE = 257u;
+    static constexpr uint32_t SENTINEL_MID = 385u;
+    static constexpr uint32_t SENTINEL_HIGH = 513u;
+    struct EscortRec { uint32_t orig = 0, applied = 0; uint64_t birth = 0; };
     int current_pid = 0;
+    uint64_t current_birth = 0;
     long last_scan = 0;
     bool boosted_any = false;
     std::unordered_map<int, uint64_t> prev_ticks;
-    std::unordered_map<int, uint32_t> saved_min;
-    std::unordered_map<int, uint32_t> applied_min;
+    std::unordered_map<int, EscortRec> escorted;
 
-    static bool read_tid_ticks(int pid, int tid, uint64_t& ticks) {
+    static bool is_sentinel(uint32_t v) {
+        return v == SENTINEL_LITE || v == SENTINEL_MID || v == SENTINEL_HIGH;
+    }
+    static bool read_tid_stat(int pid, int tid, uint64_t& ticks, uint64_t& birth) {
         std::string text = readstr("/proc/" + std::to_string(pid) + "/task/" + std::to_string(tid) + "/stat");
         auto end = text.rfind(')');
         if (end == std::string::npos) return false;
@@ -672,35 +730,83 @@ class ThreadEscort {
         for (int i = 0; i < 11; ++i) if (!(fields >> skip)) return false;
         uint64_t utime = 0, stime = 0;
         if (!(fields >> utime >> stime)) return false;
+        for (int i = 0; i < 6; ++i) if (!(fields >> skip)) return false;
+        if (!(fields >> birth)) return false;
         ticks = utime + stime;
-        return true;
+        return birth > 0;
     }
-    static bool get_uclamp_min(int tid, uint32_t& out_min) {
+    static uint64_t read_tid_birth(int pid, int tid) {
+        uint64_t ticks = 0, birth = 0;
+        return read_tid_stat(pid, tid, ticks, birth) ? birth : 0;
+    }
+    static bool get_uclamp_min_normal(int tid, uint32_t& out_min) {
         PixelSchedAttr attr{};
         if (syscall(SYS_sched_getattr, tid, &attr, sizeof(attr), 0) != 0) return false;
+        // Skip RT/FIFO/RR/DL threads so audio/binder/SurfaceFlinger priorities are never disturbed.
+        if (attr.sched_policy != 0) return false;
         out_min = attr.sched_util_min;
         return true;
     }
-    static bool set_uclamp_min(int tid, uint32_t val) {
+    static bool set_uclamp_min(int tid, uint32_t val, bool reset_on_fork = false) {
         PixelSchedAttr attr{};
         attr.size = sizeof(attr);
-        attr.sched_flags = FLAG_KEEP_ALL | FLAG_UCLAMP_MIN;
+        attr.sched_flags = FLAG_KEEP_ALL | FLAG_UCLAMP_MIN | (reset_on_fork ? FLAG_RESET_ON_FORK : 0);
         attr.sched_util_min = std::min<uint32_t>(val, 1024);
-        return syscall(SYS_sched_setattr, tid, &attr, 0) == 0;
+        if (syscall(SYS_sched_setattr, tid, &attr, 0) == 0) return true;
+        if (reset_on_fork) {
+            attr.sched_flags = FLAG_KEEP_ALL | FLAG_UCLAMP_MIN;
+            return syscall(SYS_sched_setattr, tid, &attr, 0) == 0;
+        }
+        return false;
+    }
+    void restore_one(int tid, const EscortRec& rec) {
+        if (current_pid <= 0 || read_tid_birth(current_pid, tid) != rec.birth) return;
+        uint32_t cur = 0;
+        if (get_uclamp_min_normal(tid, cur) && cur == rec.applied) {
+            set_uclamp_min(tid, rec.orig, false);
+        }
+    }
+    void sweep_inherited_sentinels(const std::unordered_set<int>* keep_tids) {
+        if (!boosted_any || current_pid <= 0 || process_birth(current_pid) != current_birth) return;
+        std::string task_dir = "/proc/" + std::to_string(current_pid) + "/task";
+        DIR* dir = opendir(task_dir.c_str());
+        if (!dir) return;
+        while (dirent* ent = readdir(dir)) {
+            if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
+            int tid = std::atoi(ent->d_name);
+            if (tid <= 0) continue;
+            if (keep_tids && (keep_tids->count(tid) || escorted.count(tid))) continue;
+            uint32_t cur_min = 0;
+            if (get_uclamp_min_normal(tid, cur_min) && is_sentinel(cur_min)) {
+                set_uclamp_min(tid, 0, false);
+            }
+        }
+        closedir(dir);
     }
 public:
     void restore() {
-        for (const auto& kv : saved_min) set_uclamp_min(kv.first, kv.second);
-        saved_min.clear();
-        applied_min.clear();
+        if (current_pid > 0 && process_birth(current_pid) == current_birth) {
+            for (const auto& kv : escorted) restore_one(kv.first, kv.second);
+            escorted.clear();
+            sweep_inherited_sentinels(nullptr);
+        } else {
+            escorted.clear();
+        }
         prev_ticks.clear();
         current_pid = 0;
+        current_birth = 0;
         last_scan = 0;
         boosted_any = false;
     }
     void update(bool active, int pid, bool reduced, int boost_level) {
         if (!active || pid <= 0) { if (current_pid) restore(); return; }
-        if (pid != current_pid) { restore(); current_pid = pid; }
+        uint64_t birth = process_birth(pid);
+        if (!birth) { if (current_pid) restore(); return; }
+        if (pid != current_pid || birth != current_birth) {
+            restore();
+            current_pid = pid;
+            current_birth = birth;
+        }
         long now = monotime();
         if (last_scan && now - last_scan < 2) return;
         last_scan = now;
@@ -708,16 +814,15 @@ public:
         DIR* dir = opendir(task_dir.c_str());
         if (!dir) { restore(); return; }
         std::vector<std::pair<uint64_t, int>> deltas;
-        std::vector<int> all_tids;
-        std::unordered_map<int, uint64_t> next_ticks;
+        std::unordered_map<int, uint64_t> next_ticks, tid_births;
         while (dirent* ent = readdir(dir)) {
             if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
             int tid = std::atoi(ent->d_name);
             if (tid <= 0) continue;
-            all_tids.push_back(tid);
-            uint64_t ticks = 0;
-            if (!read_tid_ticks(pid, tid, ticks)) continue;
+            uint64_t ticks = 0, tbirth = 0;
+            if (!read_tid_stat(pid, tid, ticks, tbirth)) continue;
             next_ticks[tid] = ticks;
+            tid_births[tid] = tbirth;
             auto it = prev_ticks.find(tid);
             if (it != prev_ticks.end() && ticks > it->second) {
                 deltas.push_back({ticks - it->second, tid});
@@ -728,42 +833,41 @@ public:
         std::sort(deltas.begin(), deltas.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
         std::unordered_set<int> top;
         for (size_t i = 0; i < deltas.size() && i < 3; ++i) top.insert(deltas[i].second);
-        for (auto it = saved_min.begin(); it != saved_min.end(); ) {
-            if (!top.count(it->first)) {
-                set_uclamp_min(it->first, it->second);
-                applied_min.erase(it->first);
-                it = saved_min.erase(it);
+        for (auto it = escorted.begin(); it != escorted.end(); ) {
+            auto b_it = tid_births.find(it->first);
+            if (!top.count(it->first) || b_it == tid_births.end() || b_it->second != it->second.birth) {
+                restore_one(it->first, it->second);
+                it = escorted.erase(it);
             } else {
                 ++it;
             }
         }
-        // Reset uclamp.min inherited by child threads (e.g. OkHttp/WebSocket) spawned
-        // from an escorted thread so background workers do not stay pinned on big cores.
-        if (boosted_any) {
-            for (int tid : all_tids) {
-                if (top.count(tid) || saved_min.count(tid)) continue;
-                uint32_t cur_min = 0;
-                if (get_uclamp_min(tid, cur_min) && (cur_min == 256u || cur_min == 384u || cur_min == 512u)) {
-                    set_uclamp_min(tid, 0);
-                }
-            }
-        }
-        uint32_t target = reduced ? 256u : (boost_level >= 2 ? 512u : 384u);
+        // Reset only our sentinel uclamp.min if any child thread still inherited it.
+        sweep_inherited_sentinels(&top);
+        uint32_t target = reduced ? SENTINEL_LITE : (boost_level >= 2 ? SENTINEL_HIGH : SENTINEL_MID);
         for (int tid : top) {
-            auto orig_it = saved_min.find(tid);
-            if (orig_it == saved_min.end()) {
+            auto b_it = tid_births.find(tid);
+            if (b_it == tid_births.end()) continue;
+            auto orig_it = escorted.find(tid);
+            if (orig_it == escorted.end()) {
                 uint32_t orig = 0;
-                if (!get_uclamp_min(tid, orig)) continue;
+                if (!get_uclamp_min_normal(tid, orig)) continue;
                 if (orig >= target) continue;
-                if (set_uclamp_min(tid, target)) {
-                    saved_min[tid] = orig;
-                    applied_min[tid] = target;
+                if (set_uclamp_min(tid, target, true)) {
+                    escorted[tid] = {orig, target, b_it->second};
                     boosted_any = true;
                 }
             } else {
-                uint32_t want = std::max(orig_it->second, target);
-                if (applied_min[tid] != want && set_uclamp_min(tid, want)) {
-                    applied_min[tid] = want;
+                uint32_t cur = 0;
+                if (!get_uclamp_min_normal(tid, cur)) { escorted.erase(orig_it); continue; }
+                if (cur != orig_it->second.applied) {
+                    // External writer (e.g. ADPF/PowerHAL) took over this thread; yield.
+                    escorted.erase(orig_it);
+                    continue;
+                }
+                uint32_t want = std::max(orig_it->second.orig, target);
+                if (orig_it->second.applied != want && set_uclamp_min(tid, want, true)) {
+                    orig_it->second.applied = want;
                     boosted_any = true;
                 }
             }
@@ -772,21 +876,21 @@ public:
 };
 
 // Steady-state soft uclamp.max power cap on top-app when FPS is comfortably locked.
-// Yields immediately to external writers (e.g. PowerHAL) and always restores on exit.
+// Journaled across process crashes, yields immediately to external writers, and always restores on exit.
 class SoftUclampCap {
-    static constexpr const char* path = "/dev/cpuctl/top-app/cpu.uclamp.max";
     static constexpr const char* cap_val = "85";
+    std::string path, journal, boot;
     bool active = false, blocked = false;
     long steady_since = 0;
     std::string original = "max";
 
-    static std::string read_trim(const char* p) {
+    static std::string read_trim(const std::string& p) {
         std::string s = readstr(p);
         while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
         return s;
     }
-    static bool write_text(const char* p, const std::string& v) {
-        int fd = open(p, O_WRONLY | O_CLOEXEC);
+    static bool write_text(const std::string& p, const std::string& v) {
+        int fd = open(p.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC);
         if (fd < 0) return false;
         std::string line = v + "\n";
         bool ok = write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size());
@@ -796,19 +900,42 @@ class SoftUclampCap {
     static bool is_capped(const std::string& cur) {
         return cur == "85" || cur.rfind("85.", 0) == 0;
     }
+    bool save() {
+        if (journal.empty()) return true;
+        return atomicfile(journal, boot + "\n" + (original.empty() ? "max" : original) + " " + (active ? "1" : "0") + "\n", false);
+    }
 public:
-    void restore() {
+    SoftUclampCap(std::string journal_path, std::string boot_id,
+                  std::string sysfs_path = "/dev/cpuctl/top-app/cpu.uclamp.max")
+        : path(std::move(sysfs_path)), journal(std::move(journal_path)), boot(std::move(boot_id)) {}
+    bool recover() {
+        if (journal.empty() || access(journal.c_str(), F_OK) != 0) return true;
+        std::istringstream s(readstr(journal));
+        std::string id, orig; int was_active = 0;
+        if (!(s >> id >> orig >> was_active) || id != boot) return true;
+        if (was_active != 1) return true;
+        original = orig.empty() ? "max" : orig;
+        active = true;
+        return restore();
+    }
+    bool restore() {
         steady_since = 0;
-        if (!active) return;
+        if (!active) return true;
         std::string cur = read_trim(path);
+        bool ok = true;
         if (is_capped(cur)) {
-            write_text(path, original);
-            log("UCLAMP_CAP RESTORE " + original);
+            if (write_text(path, original) && !is_capped(read_trim(path))) {
+                log("UCLAMP_CAP RESTORE " + original);
+            } else {
+                log("UCLAMP_CAP RESTORE FAILED");
+                ok = false;
+            }
         } else {
             blocked = true;
             log("UCLAMP_CAP YIELD external=" + cur);
         }
-        active = false;
+        if (ok) { active = false; save(); }
+        return ok;
     }
     void update(bool eligible_steady) {
         if (blocked) {
@@ -823,7 +950,8 @@ public:
         if (active) {
             std::string cur = read_trim(path);
             if (!is_capped(cur)) {
-                active = false; blocked = true;
+                active = false; blocked = true; steady_since = 0;
+                save();
                 log("UCLAMP_CAP YIELD external=" + cur);
             }
             return;
@@ -831,9 +959,13 @@ public:
         std::string cur = read_trim(path);
         if (cur != "max" && cur != "100" && cur != "100.00") return;
         original = cur;
+        active = true;
+        if (!save()) { active = false; return; }
         if (write_text(path, cap_val) && is_capped(read_trim(path))) {
-            active = true;
             log("UCLAMP_CAP APPLY 85%");
+        } else {
+            active = false;
+            save();
         }
     }
 };
@@ -844,13 +976,16 @@ struct MatchTelemetry {
     std::string package;
     long start = 0, max_temp = 0, lite_ticks = 0, ticks = 0, fps_samples = 0, target = 0;
     double fps_sum = 0, fps_min = 1e9;
-    void update(bool game, const std::string& pkg, int milli_fps, int target_fps, long temp, bool reduced, bool charging) {
+    void update(bool game, bool in_grace, const std::string& pkg, int milli_fps, int target_fps, long temp, bool reduced, bool charging) {
         if (game && (!active || pkg != package)) {
             flush();
             active = true; package = pkg; start = monotime(); max_temp = temp;
             lite_ticks = ticks = fps_samples = target = 0; fps_sum = 0; fps_min = 1e9; charged = false;
         }
-        if (!game) { flush(); return; }
+        if (!game) {
+            if (!in_grace) flush();
+            return;
+        }
         ++ticks; if (reduced) ++lite_ticks; if (charging) charged = true;
         max_temp = std::max(max_temp, temp);
         if (target_fps > 0) target = target_fps;
@@ -948,6 +1083,12 @@ static int selftest() {
     atomicfile(d + "/fps-wrong-method", "test-boot\n- 36 1 0\n");
     FramePolicy f8(fake, d + "/fps-wrong-method", "test-boot");
     ok &= !f8.recover() && fake.value.empty() && fake.toggles == count;
+    // SoftUclampCap crash recovery test.
+    std::string cap_file = d + "/uclamp.max", cap_journal = d + "/cap-journal";
+    atomicfile(cap_file, "85.00\n", false);
+    atomicfile(cap_journal, "test-boot\nmax 1\n", false);
+    SoftUclampCap cap_test(cap_journal, "test-boot", cap_file);
+    ok &= cap_test.recover() && readstr(cap_file) == "max\n";
     printf("SELFTEST %s directory=%s\n", ok ? "PASS" : "FAIL", d.c_str()); return ok ? 0 : 1;
 }
 int main(int argc, char** argv) {
@@ -987,10 +1128,12 @@ int main(int argc, char** argv) {
     int lock = open((cfg + "/controller.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) { fprintf(stderr, "controller lock failed: %s\n", strerror(errno)); return 3; }
     FrameObserver frame_observer(requests.boot);
+    SoftUclampCap uclamp_cap(cfg + "/uclamp-cap-journal", requests.boot);
     if (command == "restore") {
         bool frequency_ok = requests.recover();
         bool frame_ok = frame_policy.recover();
-        return frequency_ok && frame_ok ? 0 : 1;
+        bool cap_ok = uclamp_cap.recover();
+        return frequency_ok && frame_ok && cap_ok ? 0 : 1;
     }
     if (!compatible()) { log("Unsupported build; disabled"); return 4; }
     if (command == "probe-write") return requests.preflight(true) ? 0 : 1;
@@ -1013,7 +1156,7 @@ int main(int argc, char** argv) {
     bool observe = command == "observe";
     if (!observe && command != "run") return 2;
     if (!observe && conflict()) { log("Conflict: disable old uclamp / upstream Encore and reboot"); return 5; }
-    if (!frame_policy.recover() || !requests.recover() || !requests.preflight(false)) return 6;
+    if (!frame_policy.recover() || !uclamp_cap.recover() || !requests.recover() || !requests.preflight(false)) return 6;
     unlink((cfg + "/request").c_str());
     atomicfile(cfg + "/controller.pid", std::to_string(getpid()) + "\n");
     pid_t parent = getppid();
@@ -1029,11 +1172,11 @@ int main(int argc, char** argv) {
     bool hot = false; int thermal_cap_state = 3; std::string previous, last_status;
     MatchTelemetry match;
     ThreadEscort escort;
-    SoftUclampCap uclamp_cap;
     Scene sc;
     uint64_t cached_game_birth = 0;
     long last_full_scene = 0;
     bool in_game = false;
+    bool last_game_fas = false;
     int last_game_pid = 0;
     uint64_t last_game_birth = 0;
     long last_game_seen = 0;
@@ -1066,25 +1209,27 @@ int main(int argc, char** argv) {
         // Charging adds heat: enter the hot cutoff 1 C earlier while plugged in.
         const bool charging = readstr("/sys/class/power_supply/battery/status").rfind("Charging", 0) == 0;
         const long hot_enter = charging ? 435 : 445;
-        if (temp >= hot_enter) hot = true; else if (temp >= 100 && temp <= 415) hot = false;
+        if (temp >= hot_enter) hot = true; else if (temp >= 0 && temp <= 415) hot = false;
         long heartbeat = number(cfg + "/heartbeat"), now = monotime();
-        bool game = mode == 1 && now >= heartbeat && now - heartbeat <= 5 && sc.awake && !sc.saver && pid > 0 && pid == sc.pid && pkg == sc.package && uid == static_cast<unsigned>(sc.uid) && capacity >= 15 && temp >= 100 && temp <= 600 && !hot;
+        bool game = mode == 1 && now >= heartbeat && now - heartbeat <= 5 && sc.awake && !sc.saver && pid > 0 && pid == sc.pid && pkg == sc.package && uid == static_cast<unsigned>(sc.uid) && capacity >= 15 && temp >= 0 && temp <= 600 && !hot;
+        bool reduced = lite || temp >= 420;
+        bool fas_allowed = !observe && access((cfg + "/disable-fas").c_str(), F_OK) != 0;
+        bool game_fas = game && fas_allowed && !reduced && temp < 420 && capacity >= 20;
         if (game) {
             last_game_pid = sc.pid;
             last_game_birth = cached_game_birth;
             last_game_pkg = sc.package;
             last_game_seen = now;
+            last_game_fas = game_fas;
         }
         // Keep the eBPF frame bridge warm for 3s across brief floating-window /
-        // notification-shade focus changes while frequency votes still restore.
-        bool in_grace = !game && sc.awake && !sc.saver && !hot && capacity >= 20 && temp < 420
+        // notification-shade focus changes only when FAS was already active.
+        bool in_grace = !game && last_game_fas && fas_allowed && sc.awake && !sc.saver && !hot && capacity >= 20 && temp < 420
             && last_game_pid > 0 && (now - last_game_seen <= 3)
             && process_birth(last_game_pid) == last_game_birth;
-        match.update(game, sc.package, frame_observer.milli_fps(), frame_observer.target_fps(), temp, lite || temp >= 420, charging);
+        match.update(game, in_grace, sc.package, frame_observer.milli_fps(), frame_observer.target_fps(), temp, reduced, charging);
         in_game = game;
-        bool reduced = lite || temp >= 420;
-        bool fas_allowed = !observe && access((cfg + "/disable-fas").c_str(), F_OK) != 0;
-        bool fas_eligible = fas_allowed && ((game && !reduced && temp < 420 && capacity >= 20) || in_grace);
+        bool fas_eligible = game_fas || in_grace;
         int fas_pid = game ? sc.pid : (in_grace ? last_game_pid : 0);
         const std::string& fas_pkg = game ? sc.package : (in_grace ? last_game_pkg : sc.package);
         int fas_ready = frame_observer.sample(fas_pid, fas_eligible, fas_pkg, requests.cpu_boost_span_khz());
@@ -1097,7 +1242,7 @@ int main(int argc, char** argv) {
         std::string state = observe ? "OBSERVE" : "RESTORED";
         if (game) state = observe ? (reduced ? "OBSERVE_LITE" : "OBSERVE_GAME") : (reduced ? "GAME_LITE" : "GAME");
         std::ostringstream report; report << state << " package=" << sc.package << " request=" << mode << " temp=" << temp << " capacity=" << capacity << " pid=" << pid << " FAS_READY=" << fas_ready << " FAS_ADVISOR_DISABLED=" << advisor_disabled << " FAS_LEVEL=" << frame_boost;
-        if (frame_observer.target_fps() > 0) {
+        if (game && frame_observer.target_fps() > 0) {
             report << " target=" << frame_observer.target_fps() << " fps=" << (frame_observer.milli_fps() / 1000.0);
         }
         report << '\n';
@@ -1108,7 +1253,7 @@ int main(int argc, char** argv) {
         }
         if (state + sc.package != previous) { log(status_text); previous = state + sc.package; }
         if (!observe) {
-            bool frequency_ok = game ? requests.apply(reduced, frame_boost, upstream, thermal_cap, frame_observer.milli_fps(), frame_observer.target_fps()) : requests.restore();
+            bool frequency_ok = game ? requests.apply(reduced, frame_boost, upstream, thermal_cap, frame_observer.milli_fps(), frame_observer.target_fps(), !advisor_disabled) : requests.restore();
             bool escort_enabled = game && frequency_ok && access((cfg + "/disable-thread-escort").c_str(), F_OK) != 0;
             escort.update(escort_enabled, sc.pid, reduced, frame_boost);
             bool steady_cap = game && frequency_ok && !reduced && fas_ready && frame_boost == 0
@@ -1120,9 +1265,10 @@ int main(int argc, char** argv) {
             // An opt-out file immediately restores the original frame policy.
             bool high_fps = game && frequency_ok && access((cfg + "/disable-high-fps").c_str(), F_OK) != 0;
             bool frame_ok = high_fps ? frame_policy.apply() : frame_policy.restore();
-            if (!frequency_ok || !frame_ok) { log("Controller write/restore failure; stopping"); break; }
+            if (!frequency_ok) { log("Controller write/restore failure; stopping"); break; }
+            if (!frame_ok) { log("FRAME_POLICY degraded; continuing frequency control"); }
         }
-        if (game) {
+        if (game || in_grace) {
             // Event-driven poll on fas-rs pipe: wakes in <1ms on jank flush,
             // otherwise aligned with the 200ms steady-state snapshot rate.
             int fd = frame_observer.wait_fd();

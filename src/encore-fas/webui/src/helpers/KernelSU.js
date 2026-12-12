@@ -150,6 +150,27 @@ export async function exportDiagnostics() {
   return result.stdout.trim()
 }
 
+export async function readUiLanguage() {
+  if (!isKSUWebUI()) return null
+  try {
+    const value = await readFile('/data/adb/.config/encore_pixel_cp41/ui-language')
+    return value || null
+  } catch {
+    return null
+  }
+}
+
+export async function writeUiLanguage(locale) {
+  if (!isKSUWebUI()) return
+  if (!/^(system|[A-Za-z]{2}(?:_[A-Za-z]{2})?)$/.test(locale || '')) {
+    throw new Error('Invalid language')
+  }
+  const result = await exec(
+    `sh /data/adb/modules/encore_pixel_cp41/ui-write.sh language '${locale}'`,
+  )
+  if (result.errno !== 0) throw new Error(result.stderr || 'Language write failed')
+}
+
 export async function rebootDevice() {
   if (!isKSUWebUI()) throw new Error('Not running on KSU WebUI')
   const result = await exec('/system/bin/svc power reboot')

@@ -21,11 +21,12 @@ inline bool parse_fas_rs(const std::string& line, int pid, uint64_t start,
           >> next.target >> next.milli_fps >> ready >> count)) return false;
     if (magic != "FASRS1" || got_pid != pid || got_start != start
         || next.sequence <= previous || next.stamp > now || now - next.stamp > 1500
-        || next.target < 0 || next.target > 120 || next.milli_fps < 0 || next.milli_fps > 1000000
+        || next.target < 0 || next.target > 144 || next.milli_fps < 0 || next.milli_fps > 1000000
         || (ready != 0 && ready != 1) || count < 0 || count > 32) return false;
     if (next.target && next.target != 24 && next.target != 25 && next.target != 30
         && next.target != 40 && next.target != 45 && next.target != 48 && next.target != 60
-        && next.target != 72 && next.target != 80 && next.target != 90 && next.target != 120) return false;
+        && next.target != 72 && next.target != 80 && next.target != 90 && next.target != 120
+        && next.target != 144) return false;
     if ((ready && (next.target == 0 || count == 0)) || (!ready && count)) return false;
     for (int i = 0; i < count; ++i) {
         int policy = -1; long frequency = 0;

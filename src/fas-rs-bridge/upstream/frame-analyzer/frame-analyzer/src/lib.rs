@@ -82,7 +82,6 @@ mod uprobe;
 
 use std::{
     collections::{HashMap, VecDeque},
-    os::unix::io::AsRawFd,
     time::Duration,
 };
 
@@ -123,8 +122,9 @@ const EVENT_MAX: usize = 1024;
 /// ```
 pub struct Analyzer {
     poll: Option<Poll>,
+    events: Events,
     map: HashMap<Pid, AnalyzeTarget>,
-    buffer: VecDeque<Pid>,
+    buffer: VecDeque<(Pid, Duration)>,
 }
 
 impl Analyzer {
@@ -151,10 +151,16 @@ impl Analyzer {
     /// ```
     pub fn new() -> Result<Self> {
         let poll = None;
+        let events = Events::with_capacity(EVENT_MAX);
         let map = HashMap::new();
         let buffer = VecDeque::with_capacity(EVENT_MAX);
 
-        Ok(Self { poll, map, buffer })
+        Ok(Self {
+            poll,
+            events,
+            map,
+            buffer,
+        })
     }
 
     /// Attach the Analyzer to the target application
@@ -227,7 +233,7 @@ impl Analyzer {
         }
 
         self.map.remove(&pid).ok_or(AnalyzerError::AppNotFound)?;
-        self.buffer.retain(|pid_event| *pid_event != pid);
+        self.buffer.retain(|(pid_event, _)| *pid_event != pid);
         self.register_poll()?;
 
         Ok(())
@@ -285,21 +291,22 @@ impl Analyzer {
     /// # }
     /// ```
     pub fn recv(&mut self) -> Option<(Pid, Duration)> {
-        if self.buffer.is_empty() {
-            if let Some(ref mut poll) = self.poll {
-                let mut events = Events::with_capacity(EVENT_MAX);
-                let _ = poll.poll(&mut events, None);
-
-                self.buffer.extend(events.iter().map(event_to_pid));
-            }
-
-            let _ = self.register_poll();
+        if let Some(frame) = self.buffer.pop_front() {
+            return Some(frame);
         }
 
-        let pid = self.buffer.pop_front()?;
-        let frametime = self.map.get_mut(&pid)?.update()?;
+        if let Some(ref mut poll) = self.poll {
+            self.events.clear();
+            let _ = poll.poll(&mut self.events, None);
+            for event in &self.events {
+                let pid = event_to_pid(event);
+                if let Some(target) = self.map.get_mut(&pid) {
+                    target.drain(pid, &mut self.buffer);
+                }
+            }
+        }
 
-        Some((pid, frametime))
+        self.buffer.pop_front()
     }
 
     /// Attempts to wait for a value on this receiver, returning `None` if it waits more than timeout
@@ -329,21 +336,22 @@ impl Analyzer {
     /// # }
     /// ```
     pub fn recv_timeout(&mut self, time: Duration) -> Option<(Pid, Duration)> {
-        if self.buffer.is_empty() {
-            if let Some(ref mut poll) = self.poll {
-                let mut events = Events::with_capacity(EVENT_MAX);
-                let _ = poll.poll(&mut events, Some(time));
-
-                self.buffer.extend(events.iter().map(event_to_pid));
-            }
-
-            let _ = self.register_poll();
+        if let Some(frame) = self.buffer.pop_front() {
+            return Some(frame);
         }
 
-        let pid = self.buffer.pop_front()?;
-        let frametime = self.map.get_mut(&pid)?.update()?;
+        if let Some(ref mut poll) = self.poll {
+            self.events.clear();
+            let _ = poll.poll(&mut self.events, Some(time));
+            for event in &self.events {
+                let pid = event_to_pid(event);
+                if let Some(target) = self.map.get_mut(&pid) {
+                    target.drain(pid, &mut self.buffer);
+                }
+            }
+        }
 
-        Some((pid, frametime))
+        self.buffer.pop_front()
     }
 
     /// Whether the target application has been attached by the `Analyzer`
@@ -360,9 +368,9 @@ impl Analyzer {
     fn register_poll(&mut self) -> Result<()> {
         let poll = Poll::new()?;
 
-        for (pid, handler) in &mut self.map {
+        for (pid, handler) in &self.map {
             poll.registry().register(
-                &mut SourceFd(&handler.uprobe.ring()?.as_raw_fd()),
+                &mut SourceFd(&handler.uprobe.ring_fd()),
                 Token(*pid as usize),
                 Interest::READABLE,
             )?;

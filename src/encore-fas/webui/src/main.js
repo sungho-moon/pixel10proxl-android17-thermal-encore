@@ -7,7 +7,7 @@ import { useLanguageStore } from '@/stores/Language'
 import App from './App.vue'
 import router from './router'
 
-import { openWebsite } from '@/helpers/KernelSU'
+import { openWebsite, isKSUWebUI, readUiLanguage } from '@/helpers/KernelSU'
 import { checkCompatibility } from '@/helpers/WebViewCompat'
 import { getPreferredLanguage, loadLocaleMessages, setI18n } from '@/helpers/Locales'
 
@@ -79,7 +79,13 @@ setI18n(i18n)
 
 async function initializeApp() {
   try {
-    const { locale: preferredLocale, isUserPreference } = await getPreferredLanguage()
+    const useModuleStorage = isKSUWebUI()
+    const savedModuleLang = useModuleStorage ? await readUiLanguage() : null
+    const {
+      locale: preferredLocale,
+      isUserPreference,
+      needsPrompt,
+    } = await getPreferredLanguage(savedModuleLang, useModuleStorage)
 
     const messages = await loadLocaleMessages(preferredLocale)
     i18n.global.setLocaleMessage(preferredLocale, messages)
@@ -95,6 +101,7 @@ async function initializeApp() {
     const languageStore = useLanguageStore()
     languageStore.currentLanguage = preferredLocale
     languageStore.userPreference = isUserPreference ? preferredLocale : null
+    languageStore.needsLanguagePrompt = needsPrompt
 
     languageStore.updateHtmlAttributes()
 

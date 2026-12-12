@@ -2,12 +2,14 @@ import { defineStore } from 'pinia'
 import { i18n } from '@/main'
 import languages from '@/locales/languages.json'
 import { checkLanguageFile, loadLocaleMessages } from '@/helpers/Locales'
+import { isKSUWebUI, writeUiLanguage } from '@/helpers/KernelSU'
 
 export const useLanguageStore = defineStore('language', {
   state: () => ({
     currentLanguage: i18n.global.locale,
     availableLanguages: languages,
     userPreference: null,
+    needsLanguagePrompt: false,
   }),
 
   getters: {
@@ -52,12 +54,23 @@ export const useLanguageStore = defineStore('language', {
 
         this.updateHtmlAttributes()
 
+        const persistedValue = savePreference ? locale : 'system'
         if (savePreference) {
           this.userPreference = locale
           localStorage.setItem('preferred-language', locale)
         } else {
           this.userPreference = null
           localStorage.removeItem('preferred-language')
+        }
+        localStorage.setItem('encore-pixel-ui-language', persistedValue)
+        this.needsLanguagePrompt = false
+
+        if (isKSUWebUI()) {
+          try {
+            await writeUiLanguage(persistedValue)
+          } catch (writeError) {
+            console.warn('Failed to persist ui-language to module config:', writeError)
+          }
         }
 
         window.dispatchEvent(

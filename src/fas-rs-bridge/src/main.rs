@@ -50,7 +50,7 @@ fn run() -> anyhow::Result<()> {
                 buffer.push_frametime(interval, &extension);
                 updated = true;
             }
-        } else {
+        } else if !buffer.frametime_state.frametimes.is_empty() {
             buffer.additional_frametime(&extension);
             updated = true;
         }

@@ -117,6 +117,6 @@ const onAppClick = (app) => {
 }
 
 const handleImageError = (e) => {
-  e.target.src = '/app_icon_fallback.avif'
+  e.target.src = './app_icon_fallback.avif'
 }
 </script>

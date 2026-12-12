@@ -76,12 +76,27 @@ static int threshold(Value& sensor, size_t index, double value) {
     return 1;
 }
 
-static int polling(Value& sensor, int delay = 5000) {
-    if (!sensor.HasMember("PollingDelay") || !sensor["PollingDelay"].IsInt64())
-        throw std::runtime_error("polling_missing");
-    long long old = sensor["PollingDelay"].GetInt64();
-    if (old < 1000 || old > 600000) throw std::runtime_error("polling_range");
-    sensor["PollingDelay"].SetInt(delay);
+static void verify_threshold_order(const Value& sensor) {
+    if (!sensor.HasMember("HotThreshold") || !sensor["HotThreshold"].IsArray()) return;
+    const Value& array = sensor["HotThreshold"];
+    double prev = -1e9;
+    for (rapidjson::SizeType i = 0; i < array.Size(); ++i) {
+        if (!array[i].IsNumber()) continue;
+        double curr = array[i].GetDouble();
+        if (!std::isfinite(curr) || curr < prev)
+            throw std::runtime_error("threshold_order");
+        prev = curr;
+    }
+}
+
+static int passive_delay(Value& sensor, int delay = 5000) {
+    // Keep stock idle PollingDelay (300000 ms) untouched for zero idle standby wakeup overhead;
+    // tune only PassiveDelay which governs active sampling once thermal throttling triggers.
+    if (!sensor.HasMember("PassiveDelay") || !sensor["PassiveDelay"].IsInt64())
+        throw std::runtime_error("passive_delay_missing");
+    long long old = sensor["PassiveDelay"].GetInt64();
+    if (old < 1000 || old > 60000) throw std::runtime_error("passive_delay_range");
+    sensor["PassiveDelay"].SetInt(delay);
     return 1;
 }
 
@@ -117,27 +132,27 @@ static int apply_profile(Document& doc) {
     Value& extreme = one_sensor(doc, "VIRTUAL-SKIN-SOC-EXTREME");
 
     int changes = 0;
-    changes += threshold(hint, 1, 39.0); changes += polling(hint, 10000);
+    changes += threshold(hint, 1, 39.0);
 
-    changes += threshold(light, 1, 40.0); changes += threshold(light, 2, 42.0); changes += polling(light, 10000);
+    changes += threshold(light, 1, 40.0); changes += threshold(light, 2, 42.0);
     changes += levels(light, "cpufreq-cpu0", "CdevCeilingFrequency", {1, 2}, 1881000);
     changes += levels(light, "cpufreq-cpu2", "CdevCeilingFrequency", {1, 2}, 2534000);
     changes += levels(light, "big_and_big_mid", "CdevCeiling", {1, 2}, 4);
 
-    changes += threshold(mid, 1, 42.0); changes += threshold(mid, 2, 44.0); changes += polling(mid, 10000);
+    changes += threshold(mid, 1, 42.0); changes += threshold(mid, 2, 44.0);
     changes += levels(mid, "thermal-uclamp-0", "CdevCeilingFrequency", {1, 2}, 1881000);
     changes += levels(mid, "thermal-uclamp-2", "CdevCeilingFrequency", {1, 2}, 2534000);
     changes += levels(mid, "thermal-uclamp-5", "CdevCeilingFrequency", {1, 2}, 2534000);
     changes += levels(mid, "thermal-uclamp-7", "CdevCeilingFrequency", {1, 2}, 2937000);
 
-    changes += threshold(odpm, 1, 42.0); changes += threshold(odpm, 2, 44.0); changes += polling(odpm, 10000);
+    changes += threshold(odpm, 1, 42.0); changes += threshold(odpm, 2, 44.0);
     changes += levels(odpm, "cpufreq-cpu0", "CdevCeilingFrequency", {1, 2}, 1881000);
     changes += levels(odpm, "cpufreq-cpu2", "CdevCeilingFrequency", {1, 2}, 2534000);
     changes += levels(odpm, "big_and_big_mid", "CdevCeiling", {1, 2}, 4);
 
-    changes += threshold(high, 1, 44.0); changes += threshold(high, 2, 46.0); changes += polling(high, 10000);
+    changes += threshold(high, 1, 44.0); changes += threshold(high, 2, 46.0);
 
-    changes += polling(soc);
+    changes += passive_delay(soc, 5000);
     changes += levels(soc, "cpufreq-cpu0", "CdevCeilingFrequency", {1, 2, 3}, 1881000);
     changes += levels(soc, "cpufreq-cpu0", "CdevCeilingFrequency", {4}, 1632000);
     changes += levels(soc, "cpufreq-cpu0", "CdevCeilingFrequency", {5}, 1363000);
@@ -147,14 +162,16 @@ static int apply_profile(Document& doc) {
     changes += levels(soc, "big_and_big_mid", "CdevCeiling", {1, 2, 3}, 4);
     changes += levels(soc, "big_and_big_mid", "CdevCeiling", {4}, 8);
     changes += levels(soc, "big_and_big_mid", "CdevCeiling", {5}, 14);
-    // Keep the 748 MHz ceiling through the first high-temperature states.
-    // Derate in two smaller steps only at the upper protection states.
+    // Keep the 748 MHz ceiling through the first high-temperature states and
+    // step down to 633 MHz at state 5, preserving stock 198 MHz at state 6 (52C emergency).
     changes += levels(soc, "gpu", "CdevCeilingFrequency", {1, 2, 3, 4}, 748000000);
     changes += levels(soc, "gpu", "CdevCeilingFrequency", {5}, 633000000);
-    changes += levels(soc, "gpu", "CdevCeilingFrequency", {6}, 512000000);
-    // Preserve every EXTREME ceiling and threshold. Faster observation only
+    // Preserve every EXTREME ceiling and threshold. Faster active PassiveDelay
     // ensures the unchanged emergency policy activates and recovers promptly.
-    changes += polling(extreme);
+    changes += passive_delay(extreme, 5000);
+    for (const Value* s : {&hint, &light, &mid, &odpm, &high, &soc, &extreme}) {
+        verify_threshold_order(*s);
+    }
     return changes;
 }
 

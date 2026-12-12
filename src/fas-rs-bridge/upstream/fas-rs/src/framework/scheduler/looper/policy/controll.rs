@@ -32,11 +32,13 @@ pub fn calculate_control(
     target_fps_offset_thermal: f64,
 ) -> Option<(isize, bool)> // control, is_janked
 {
-    if unlikely(buffer.frametime_state.frametimes.len() < 60) {
+    let raw_target = buffer.target_fps_state.target_fps?;
+    let min_frames = (raw_target as usize / 2).clamp(15, 60);
+    if unlikely(buffer.frametime_state.frametimes.len() < min_frames) {
         return None;
     }
 
-    let target_fps = f64::from(buffer.target_fps_state.target_fps?);
+    let target_fps = f64::from(raw_target);
     let margin_fps: f64 = match &config.mode_config(mode).margin_fps {
         MarginFps::BaseOnly(base) => target_fps / 60.0 * f64::from(*base),
         MarginFps::Advanced { base, overrides } => overrides

@@ -39,7 +39,9 @@ for attempt in 1 2 3 4 5; do
 done
 [ "$copied" = 1 ] || fail stock_cache_failed
 mv -f "$stock_tmp" "$MODDIR/profiles/stock.json" || fail stock_cache_promote_failed
-"$BUILDER" patch "$MODDIR/profiles/stock.json" "$MODDIR/profiles/game.json" >/dev/null 2>&1 || fail patch_rejected
+PATCH_OUT=$("$BUILDER" patch "$MODDIR/profiles/stock.json" "$MODDIR/profiles/game.json" 2>/dev/null) || fail patch_rejected
+PATCH_CHANGES=$(printf '%s\n' "$PATCH_OUT" | sed -n 's/^THERMAL_PROFILE_PATCHED changes=\([0-9][0-9]*\)$/\1/p' | head -n 1)
+: "${PATCH_CHANGES:=0}"
 stock_sha=$(pgt_sha "$MODDIR/profiles/stock.json")
 game_sha=$(pgt_sha "$MODDIR/profiles/game.json")
 fingerprint=$(getprop ro.build.fingerprint)
@@ -49,7 +51,7 @@ STOCK_SHA=$stock_sha
 GAME_SHA=$game_sha
 BUILD_FINGERPRINT=$fingerprint
 DISCOVERY=thermal-profile-builder
-PATCH_CHANGES=57
+PATCH_CHANGES=$PATCH_CHANGES
 EOF
 chmod 0600 "$MODDIR/state/config.env.new" &&
   mv -f "$MODDIR/state/config.env.new" "$MODDIR/state/config.env" || fail metadata_promote_failed
@@ -58,4 +60,4 @@ printf '%s\n' "$config_name" > "$MODDIR/config-name"
 printf '%s\n' discovered > "$MODDIR/state/discovery"
 rm -f "$MODDIR/state/blocked-reason" "$(pgt_marker_dir)/thermal-disabled" "$(pgt_marker_dir)/thermal-quarantined"
 chmod 0600 "$MODDIR/state/config.env" "$MODDIR/expected.env"
-pgt_log "$MODDIR" "discovered_config=$config_name changes=57 fingerprint=$fingerprint"
+pgt_log "$MODDIR" "discovered_config=$config_name changes=$PATCH_CHANGES fingerprint=$fingerprint"

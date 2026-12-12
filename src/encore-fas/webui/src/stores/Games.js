@@ -173,7 +173,7 @@ export const useGamesStore = defineStore('games', () => {
               }
             }),
           )
-          userApps.value = loaded
+          userApps.value = [...loaded]
           await new Promise((r) => setTimeout(r, 10))
         } catch (batchError) {
           console.error(
@@ -189,7 +189,7 @@ export const useGamesStore = defineStore('games', () => {
           }))
 
           loaded.push(...fallbackApps)
-          userApps.value = loaded
+          userApps.value = [...loaded]
         }
       }
     } catch (e) {

@@ -134,21 +134,7 @@
             </div>
           </div>
         </div>
-        <!-- Support Me Button -->
-        <RippleComponent
-          @click="handleDonateClick"
-          tabindex="0"
-          class="cursor-pointer text-on-surface bg-surface-container mb-4 p-4 py-5 rounded-xl w-full"
-        >
-          <h2 class="text-sm font-medium px-2 mb-1 relative z-10">
-            {{ $t('home_page.support_button.title') }}
-          </h2>
-          <p class="text-sm text-on-surface-variant px-2 mb-1 relative z-10">
-            {{ $t('home_page.support_button.description') }}
-          </p>
-        </RippleComponent>
-
-        <!-- Learn Encore -->
+        <!-- GitHub Repository & Docs -->
         <RippleComponent
           @click="handleGuideClick"
           tabindex="0"
@@ -159,6 +145,20 @@
           </h2>
           <p class="text-sm text-on-surface-variant px-2 mb-1 relative z-10">
             {{ $t('home_page.learn_encore.description') }}
+          </p>
+        </RippleComponent>
+
+        <!-- Upstream Open-Source Credits -->
+        <RippleComponent
+          @click="handleCreditsClick"
+          tabindex="0"
+          class="cursor-pointer text-on-surface bg-surface-container mb-4 p-4 py-5 rounded-xl w-full"
+        >
+          <h2 class="text-sm font-medium px-2 mb-1 relative z-10">
+            {{ $t('home_page.support_button.title') }}
+          </h2>
+          <p class="text-sm text-on-surface-variant px-2 mb-1 relative z-10">
+            {{ $t('home_page.support_button.description') }}
           </p>
         </RippleComponent>
       </div>
@@ -230,10 +230,10 @@ onUnmounted(() => {
 })
 
 function handleGuideClick() {
-  KernelSU.openWebsite('https://encore.rem01gaming.dev')
+  KernelSU.openWebsite('https://github.com/sungho-moon/pixel10proxl-android17-thermal-encore')
 }
 
-function handleDonateClick() {
-  KernelSU.openWebsite('https://t.me/rem01schannel/670')
+function handleCreditsClick() {
+  KernelSU.openWebsite('https://github.com/Rem01Gaming/encore')
 }
 </script>

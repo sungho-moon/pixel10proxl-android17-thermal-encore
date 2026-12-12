@@ -2,13 +2,13 @@
 MODPATH=${0%/*}
 C=/data/adb/.config/encore_pixel_cp41
 mkdir -p "$C"
-rm -rf "$C/.pkg-refresh.lock"
+rm -rf "$C/.pkg-refresh.lock" "$C/ui-write-lock"
 rotate_log() {
   _sz=$(wc -c < "$1" 2>/dev/null || echo 0)
   case "$_sz" in ''|*[!0-9]*) _sz=0;; esac
   [ "$_sz" -gt 524288 ] && mv -f "$1" "$1.old" 2>/dev/null || true
 }
-for _lf in service.log thermal-service.log games-refresh.log; do
+for _lf in service.log thermal-service.log games-refresh.log encore.log package-watch.log thread-service.log; do
   [ -f "$C/$_lf" ] && rotate_log "$C/$_lf"
 done
 # Runtime services are post-boot only and never restart the vendor HAL.

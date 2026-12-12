@@ -10,7 +10,10 @@ pub mod config {
     pub enum Mode { Balance }
     impl Config {
         pub fn new() -> Self { Self::with_margin(1.0) }
-        pub fn with_margin(margin: f64) -> Self { Self { mode: ModeConfig { margin_fps: MarginFps::BaseOnly(margin.clamp(0.0, 5.0)) } } }
+        pub fn with_margin(margin: f64) -> Self {
+            let clean = if !margin.is_finite() || margin <= 0.0 { 0.0_f64 } else { margin.min(5.0) };
+            Self { mode: ModeConfig { margin_fps: MarginFps::BaseOnly(clean) } }
+        }
         pub fn mode_config(&mut self, _: Mode) -> &ModeConfig { &self.mode }
     }
 }

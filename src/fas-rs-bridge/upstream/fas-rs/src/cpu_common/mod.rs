@@ -120,26 +120,41 @@ impl Controller {
                 continue;
             }
 
-            cpu_infos.push(Self::retry_load_info(&path));
+            if let Some(info) = Self::retry_load_info(&path) {
+                cpu_infos.push(info);
+            }
         }
 
         Ok(cpu_infos)
     }
 
-    fn retry_load_info(path: &Path) -> Info {
-        loop {
+    fn retry_load_info(path: &Path) -> Option<Info> {
+        for attempt in 0..5 {
             match Info::new(path) {
-                Ok(info) => return info,
+                Ok(info) => return Some(info),
                 Err(e) => {
                     warn!(
-                        "Failed to read cpu info from: {}, reason: {e:?}",
-                        path.display()
+                        "Failed to read cpu info from: {}, attempt {}, reason: {e:?}",
+                        path.display(),
+                        attempt + 1
                     );
-                    warn!("Retrying...");
-                    thread::sleep(Duration::from_secs(1));
+                    if attempt + 1 < 5 {
+                        thread::sleep(Duration::from_millis(50));
+                    }
                 }
             }
         }
+        None
+    }
+
+    fn max_core_count(&self) -> usize {
+        self.cpu_infos
+            .iter()
+            .map(|c| c.policy as usize + 1)
+            .max()
+            .unwrap_or(0)
+            .max(num_cpus::get())
+            .clamp(1, 64)
     }
 
     pub fn init_game(&mut self, pid: i32, extension: &Extension) {
@@ -164,16 +179,19 @@ impl Controller {
         let sorted_policies = self.sort_policies_topologically();
         let fas_freqs = Self::apply_absolute_constraints(fas_freqs, &sorted_policies);
         let fas_freqs = Self::apply_relative_constraints(fas_freqs, &sorted_policies);
+        let max_cores = self.max_core_count();
         let top_used_cores = self.top_used_cores().unwrap_or_else(|| {
             let mut all_cores = CpuSet::new();
-            for core in 0..num_cpus::get() {
-                all_cores.set(core).unwrap();
+            for core in 0..max_cores {
+                let _ = all_cores.set(core);
             }
             all_cores
         });
 
         if no_extra_policy() {
-            let fas_freq_max = fas_freqs.values().max().copied().unwrap();
+            let Some(fas_freq_max) = fas_freqs.values().max().copied() else {
+                return;
+            };
             for cpu in &mut self.cpu_infos {
                 if let Some(freq) = fas_freqs.get(&cpu.policy).copied() {
                     let freq = freq.clamp(
@@ -321,12 +339,13 @@ impl Controller {
             *counts.entry(cpu_set).or_insert(0) += 1;
         }
 
+        let max_cores = self.max_core_count();
         if counts.len() <= 1 {
             let mut top_used_cores = CpuSet::new();
             for cpuset in top_threads_cpu_sets {
-                for core in 0..num_cpus::get() {
-                    if cpuset.is_set(core).unwrap() {
-                        top_used_cores.set(core).unwrap();
+                for core in 0..max_cores {
+                    if cpuset.is_set(core).unwrap_or(false) {
+                        let _ = top_used_cores.set(core);
                     }
                 }
             }
@@ -341,9 +360,9 @@ impl Controller {
             .into_iter()
             .filter(|cpu_set| *cpu_set != mode)
         {
-            for core in 0..num_cpus::get() {
-                if cpuset.is_set(core).unwrap() {
-                    top_used_cores.set(core).unwrap();
+            for core in 0..max_cores {
+                if cpuset.is_set(core).unwrap_or(false) {
+                    let _ = top_used_cores.set(core);
                 }
             }
         }

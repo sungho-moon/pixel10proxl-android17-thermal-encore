@@ -119,6 +119,25 @@ if [ "${1:-}" = export-log ]; then
  printf '%s\n' "$OUT"
  exit 0
 fi
+if [ "${1:-}" = language ]; then
+ LANG=${2:-}
+ case "$LANG" in
+  system|en|ar|es|id|pt_BR|ru|uk|ja|zh_CN|tr) ;;
+  *) echo 'Invalid language' >&2; exit 2;;
+ esac
+ LOCK="$C/ui-write-lock"
+ mkdir "$LOCK" 2>/dev/null || { echo 'Another configuration write is in progress' >&2; exit 3; }
+ T=
+ trap '[ -z "$T" ] || rm -f "$T"; rmdir "$LOCK"' EXIT
+ trap 'exit 130' INT TERM HUP
+ T=$(mktemp "$C/.ui-language.XXXXXX")
+ printf '%s\n' "$LANG" > "$T"
+ chmod 644 "$T"
+ mv -f "$T" "$C/ui-language"
+ T=
+ echo saved
+ exit 0
+fi
 case "${1:-}" in
  config) DEST="$C/config.json"; VALIDATOR=validate_config;;
  games) DEST="$C/gamelist.json"; VALIDATOR=validate_gamelist;;

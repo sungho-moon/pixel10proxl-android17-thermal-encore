@@ -35,7 +35,11 @@ impl Buffer {
 
         self.frametime_state.avg_time_long = avg_time_long;
 
-        let current_fps_long = 1.0 / avg_time_long.as_secs_f64();
+        let current_fps_long = if avg_time_long.is_zero() {
+            0.0
+        } else {
+            1.0 / avg_time_long.as_secs_f64()
+        };
         #[cfg(debug_assertions)]
         debug!("current_fps_long: {current_fps_long:.2}");
 
@@ -48,7 +52,11 @@ impl Buffer {
 
         self.frametime_state.avg_time_short = avg_time_short;
 
-        let current_fps_short = 1.0 / avg_time_short.as_secs_f64();
+        let current_fps_short = if avg_time_short.is_zero() {
+            0.0
+        } else {
+            1.0 / avg_time_short.as_secs_f64()
+        };
         #[cfg(debug_assertions)]
         debug!("current_fps_short: {current_fps_short:.2}");
 
@@ -156,7 +164,10 @@ impl Buffer {
 
         let current_fps = self.frametime_state.current_fps_long;
 
-        if unlikely(current_fps < (target_fpses.first()?.saturating_sub(10).max(10)).into()) {
+        if !current_fps.is_finite()
+            || current_fps <= 0.0
+            || unlikely(current_fps < (target_fpses.first()?.saturating_sub(10).max(10)).into())
+        {
             return None;
         }
 
@@ -246,5 +257,14 @@ mod pixel_bridge_tests {
 
         assert_eq!(b.target_fps_state.target_fps, None);
         assert_eq!(b.frametime_state.frametimes.len(), 20);
+    }
+
+    #[test]
+    fn empty_buffer_additional_frametime_does_not_latch_max_tier() {
+        let mut b = buffer();
+        b.additional_frametime(&Extension);
+        b.calculate_target_fps(&Extension);
+        assert_eq!(b.frametime_state.current_fps_long, 0.0);
+        assert_eq!(b.target_fps_state.target_fps, None);
     }
 }

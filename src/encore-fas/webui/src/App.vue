@@ -10,17 +10,111 @@
       </router-view>
     </main>
     <Navigation />
+    <Teleport to="body">
+      <div
+        v-if="languageStore.needsLanguagePrompt"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Choose Language / 选择语言"
+        style="z-index: 9999"
+        class="fixed inset-0 flex items-center justify-center bg-black/60 p-5"
+      >
+        <div class="w-full max-w-sm max-h-[85vh] overflow-y-auto rounded-3xl bg-surface-container-high text-on-surface p-6 shadow-2xl space-y-4">
+          <div class="space-y-1">
+            <h2 class="text-lg font-semibold">选择语言 / Choose Language</h2>
+            <p class="text-xs text-on-surface-variant">
+              随时可在设置中修改 · You can change this anytime in Settings
+            </p>
+          </div>
+
+          <div class="space-y-2.5">
+            <button
+              type="button"
+              :disabled="pickingLanguage"
+              @click="chooseInitialLanguage('zh_CN')"
+              class="w-full rounded-2xl px-4 py-3.5 text-left flex items-center justify-between transition-colors"
+              :class="languageStore.currentLanguage === 'zh_CN' ? 'bg-primary text-on-primary font-semibold' : 'bg-surface-container text-on-surface hover:bg-surface-container-highest'"
+            >
+              <span>中文 (简体)</span>
+              <span class="text-xs opacity-80">Simplified Chinese</span>
+            </button>
+
+            <button
+              type="button"
+              :disabled="pickingLanguage"
+              @click="chooseInitialLanguage('en')"
+              class="w-full rounded-2xl px-4 py-3.5 text-left flex items-center justify-between transition-colors"
+              :class="languageStore.currentLanguage === 'en' ? 'bg-primary text-on-primary font-semibold' : 'bg-surface-container text-on-surface hover:bg-surface-container-highest'"
+            >
+              <span>English</span>
+              <span class="text-xs opacity-80">英文</span>
+            </button>
+          </div>
+
+          <details class="pt-1">
+            <summary class="text-xs text-on-surface-variant cursor-pointer select-none py-1">
+              其他语言 / Other languages
+            </summary>
+            <div class="mt-2 max-h-40 overflow-y-auto space-y-1.5">
+              <button
+                type="button"
+                :disabled="pickingLanguage"
+                @click="chooseInitialLanguage('system')"
+                class="w-full rounded-xl px-3.5 py-2.5 text-left text-sm bg-surface-container text-on-surface hover:bg-surface-container-highest transition-colors"
+              >
+                跟随系统 / Follow System
+              </button>
+              <button
+                v-for="lang in extraLanguages"
+                :key="lang.code"
+                type="button"
+                :disabled="pickingLanguage"
+                @click="chooseInitialLanguage(lang.code)"
+                class="w-full rounded-xl px-3.5 py-2.5 text-left text-sm bg-surface-container text-on-surface hover:bg-surface-container-highest transition-colors"
+              >
+                {{ lang.name }}
+              </button>
+            </div>
+          </details>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useLanguageStore } from '@/stores/Language'
+import { detectBrowserLocale } from '@/helpers/Locales'
 import Navigation from '@/components/ui/Navigation.vue'
 
 const route = useRoute()
+const languageStore = useLanguageStore()
 const transitionName = ref('')
 const pageComponent = ref(null)
+const pickingLanguage = ref(false)
+
+const extraLanguages = computed(() =>
+  languageStore
+    .getAvailableLanguages()
+    .filter((l) => l.code !== 'zh_CN' && l.code !== 'en')
+    .sort((a, b) => a.code.localeCompare(b.code)),
+)
+
+async function chooseInitialLanguage(code) {
+  if (pickingLanguage.value) return
+  pickingLanguage.value = true
+  try {
+    if (code === 'system') {
+      await languageStore.setLanguage(detectBrowserLocale(), false)
+    } else {
+      await languageStore.setLanguage(code, true)
+    }
+  } finally {
+    pickingLanguage.value = false
+  }
+}
 
 // Define top-level routes that should NOT animate between each other
 const topLevelRoutes = ['/', '/games', '/settings']

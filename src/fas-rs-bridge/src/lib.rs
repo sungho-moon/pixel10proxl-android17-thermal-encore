@@ -25,7 +25,12 @@ pub fn target_candidates(package: &str, fixed: u32) -> anyhow::Result<Vec<u32>> 
     let user = std::fs::read_to_string("/data/adb/.config/encore_pixel_cp41/fas-rs-targets.json").ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|v| v.get(package).and_then(serde_json::Value::as_array).cloned())
-        .map(|a| a.iter().filter_map(|v| v.as_u64()).filter(|v| (24..=144).contains(v)).map(|v| v as u32).collect::<Vec<_>>())
+        .map(|a| {
+            let mut v = a.iter().filter_map(|v| v.as_u64()).filter(|v| (24..=144).contains(v)).map(|v| v as u32).collect::<Vec<_>>();
+            v.sort_unstable();
+            v.dedup();
+            v
+        })
         .filter(|v| !v.is_empty());
     if let Some(rates) = user { return Ok(rates); }
     let targets: serde_json::Value = serde_json::from_str(include_str!(

@@ -30,8 +30,14 @@ class FrameObserver {
     uint64_t game_start = 0, sequence = 0, last_stamp = 0, started_ms = 0, retry_after = 0;
     unsigned failures = 0;
     bool verbose = false, data_ready = false;
-    std::string pending;
+    std::string pending, mode_sig, targets_sig;
     std::map<int, long> requested;
+    static std::string file_sig(const std::string& path) {
+        struct stat st{};
+        if (stat(path.c_str(), &st) != 0) return "";
+        return std::to_string(st.st_ino) + ":" + std::to_string(st.st_size) + ":"
+            + std::to_string(st.st_mtim.tv_sec) + ":" + std::to_string(st.st_mtim.tv_nsec);
+    }
     static uint64_t nowms() {
         timespec t{}; clock_gettime(CLOCK_MONOTONIC, &t);
         return static_cast<uint64_t>(t.tv_sec) * 1000 + t.tv_nsec / 1000000;
@@ -70,6 +76,8 @@ class FrameObserver {
         game_start = birth(pid); if (!game_start) return false;
         int fds[2]; if (pipe2(fds, O_CLOEXEC) != 0) return false;
         user_target = configured_target(package);
+        mode_sig = file_sig(mod_config_dir() + "/fas-modes.conf");
+        targets_sig = file_sig(mod_config_dir() + "/fas-rs-targets.json");
         const std::string pid_text = std::to_string(pid), start_text = std::to_string(game_start), target_text = std::to_string(user_target);
         const std::string margin_text = fas_margin(package);
         const pid_t parent = getpid();
@@ -77,7 +85,8 @@ class FrameObserver {
         if (helper == 0) {
             prctl(PR_SET_PDEATHSIG, SIGKILL);
             if (getppid() != parent) _exit(127);
-            close(fds[0]); dup2(fds[1], STDOUT_FILENO); close(fds[1]);
+            close(fds[0]);
+            if (fds[1] != STDOUT_FILENO) { dup2(fds[1], STDOUT_FILENO); close(fds[1]); }
             setenv("PIXEL_FAS_MARGIN", margin_text.c_str(), 1);
             execl(binary.c_str(), binary.c_str(), pid_text.c_str(), start_text.c_str(), package.c_str(), target_text.c_str(), nullptr);
             _exit(127);
@@ -101,7 +110,10 @@ public:
     int wait_fd() const { return pipefd; }
     int sample(int pid, bool eligible, const std::string& package = "", long = 0) {
         if (!eligible || pid <= 0) { stop(); return 0; }
-        if (game_pid && (game_pid != pid || birth(pid) != game_start || configured_target(package) != user_target)) stop();
+        if (game_pid && (game_pid != pid || birth(pid) != game_start
+            || configured_target(package) != user_target
+            || file_sig(mod_config_dir() + "/fas-modes.conf") != mode_sig
+            || file_sig(mod_config_dir() + "/fas-rs-targets.json") != targets_sig)) stop();
         if (helper < 0) {
             if (nowms() < retry_after) return 0;
             if (!start(pid, package)) { fail("FASRS helper start failed"); return 0; }

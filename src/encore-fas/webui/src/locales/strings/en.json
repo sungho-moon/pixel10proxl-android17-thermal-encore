@@ -17,12 +17,12 @@
       "androidSDK": "Android SDK"
     },
     "support_button": {
-      "title": "Support Me",
-      "description": "Encore Tweaks is, and always will be, free for you, and everyone. You can however show me that you care by making a donation."
+      "title": "Upstream Open-Source Credits",
+      "description": "Built on Encore Tweaks (Rem01Gaming) and fas-rs / frame-analyzer (shadow3aaa). Tap to visit the upstream Encore repository."
     },
     "learn_encore": {
-      "title": "Learn Encore",
-      "description": "Learn how to use Encore Tweaks and its features."
+      "title": "GitHub Repository & Docs",
+      "description": "View Pixel 10 Tensor documentation, changelog, releases, and issue tracker on GitHub."
     }
   },
   "games_page": {
@@ -45,7 +45,8 @@
       "description": "Enable Lite Mode by default for all games"
     },
     "language": {
-      "title": "Language"
+      "title": "Language",
+      "description": "Choose display language for WebUI"
     },
     "device_mitigation": {
       "title": "Device Mitigation",
@@ -156,7 +157,9 @@
     "reboot_to_apply": "Reboot your device to apply changes.",
     "has_shortcut": "Shortcut already exists.",
     "shortcut_unavailable": "No API available for this feature, use WebUI X to use this feature.",
-    "failed_open_extrenal_browser": "Failed to open external browser."
+    "failed_open_extrenal_browser": "Failed to open external browser.",
+    "failed_save_log": "Failed to save diagnostic log.",
+    "success_save_log": "Diagnostic log saved to {path}"
   },
   "navigation": {
     "home": "Home",
@@ -228,6 +231,6 @@
     "game_lite_desc": "Lower frequency requests for this game.",
     "save_error": "Could not save; your change was not applied. Reload and retry.",
     "health": "Controller / native observer",
-    "supported": "Pixel Tensor · Android 17 / 18"
+    "supported": "Pixel 10 Series (Tensor G5) · Android 17 / 18"
   }
 }

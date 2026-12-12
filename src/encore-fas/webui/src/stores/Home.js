@@ -56,7 +56,7 @@ export const useHomeStore=defineStore('home',()=>{
       }
       nodes.value=[['CPU_0','CPU 0–1',1000],['CPU_2','CPU 2–4',1000],['CPU_5','CPU 5–6',1000],['CPU_7','CPU 7',1000],
         ['34f00000.gpu0','GPU',1e6],['200c0780.dsufreq','DSU',1e6],['irm_gmc_freq','IRM GMC',1e6]]
-        .map(([key,name,unit])=>({name,values:(fields[key]||'').split(',').map(v=>Number.isFinite(Number(v))?Math.round(Number(v)/unit):'—')}))
+        .map(([key,name,unit])=>({name,values:(fields[key]||'').split(',').map(v=>v!==''&&Number.isFinite(Number(v))?Math.round(Number(v)/unit):'—')}))
       daemonError.value='';logoImage.value=daemonStatusRaw.value==='running'?'./encore_happy.avif':'./encore_sleeping.avif'
     }catch(e){daemonStatusRaw.value='error';daemonError.value=e.message;currentProfileRaw.value='error';nodes.value=[]}
     finally{busy=false}

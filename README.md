@@ -2,24 +2,24 @@
 
 **简体中文** | [English](README.en.md)
 
-面向 Pixel Tensor 系列（Android 17 SDK 37 / Android 18 SDK 38）的 KernelSU 集成游戏调度与自动温控模块项目。
+面向 **Pixel 10 系列（Tensor G5）**（Android 17 SDK 37 / Android 18 SDK 38）的 KernelSU 集成游戏调度与自动温控模块项目。
 
-- **最新版本**：[v0.9.0-preview1](https://github.com/sungho-moon/pixel10proxl-android17-thermal-encore/releases/tag/v0.9.0-preview1)（Pre-release）
+- **最新版本**：[v0.9.0](https://github.com/sungho-moon/pixel10proxl-android17-thermal-encore/releases/tag/v0.9.0)（正式版）
 - **实机验证**：Pixel 10 Pro XL（Android 17 SDK 37 & Android 18 Beta 1 DP21）
 
 ## 核心特性
 
 - **Encore 四域原生投票调度**：仅通过 Tensor 原生 `vote_manager/debug_min_freq` 控制 CPU（4 簇）、GPU、DSU、IRM 频率下限，配 journal 崩溃恢复、外部写入者让权（YIELD）和退出自动恢复，并支持临时解除系统默认游戏帧率限制。
-- **eBPF 帧感知反馈（`fas-rs` v4.9.1 + `frame-analyzer`）**：动态解析当前 `libgui.so` ELF 导出符号（无需硬编码偏移，已适配 Android 17 `0x106ce0` 与 Android 18 Beta 1 `0x16fe10`）；支持 `poll()` 事件驱动 + 30ms Jank 即时唤醒、自动目标帧率滞回与 3 秒切小窗宽限期。
-- **轻量级关键线程护航（`ThreadEscort`）**：通过 `SYS_sched_setattr` 仅对前台游戏最活跃的 Top 3 热点线程施加 `uclamp.min`（`256/384/512`），并自动回收派生子线程继承的 `uclamp.min`，不碰频率节点、退出 100% 恢复。
-- **GPU 独立负载感知 + 稳态柔性压频（`SoftUclampCap`）**：结合 GPU 实时频点独立调节 GPU 提频档位；帧率持续锁满且温度 ≥ 37°C 时柔性限制 `top-app/cpu.uclamp.max = 85`，遇掉帧或外部写入立即解除。
-- **自动温控与 Metamodule 自适应**：按系统指纹自动发现并校验唯一 `thermal_info_config*.json`，支持 fail-closed 安全隔离；自动适配 Hybrid Mount `magic` 模式并在补装 KernelSU Metamodule 重启后自动解除隔离。
-- **全功能 WebUI**：支持 ReSukiSU / KernelSU 查看实时 FPS、频率投票、温控状态与最近对局记录，提供温控档位切换（放宽 / 原厂）、单游戏 `fas-rs` 性能模式、自定义 Auto 候选帧率、关键线程护航/稳态压频开关与一键导出诊断日志。
+- **eBPF 帧感知反馈（`fas-rs` v4.9.1 + `frame-analyzer`）**：动态解析当前 `libgui.so` ELF 导出符号（含纯 Rust ELF64 `.dynsym` 动态回退，已适配 Android 17 `0x106ce0` 与 Android 18 Beta 1 `0x16fe10`）；采用持久化 `RingBuf`/`epoll` 零热路径重映射 + ARM64 按 `ANativeWindow*` 分图层主 Surface 追踪（杜绝双图层叠加虚高），支持 `poll()` 事件驱动 + 30ms Jank 即时唤醒、自动目标帧率滞回与 3 秒切小窗宽限期。
+- **轻量级关键线程护航（`ThreadEscort`）**：通过 `SYS_sched_setattr` 仅对前台游戏最活跃的 Top 3 热点线程施加带 `SCHED_FLAG_RESET_ON_FORK` 的独立哨兵值 `uclamp.min`（`257/385/513`，不与系统 ADPF 冲突），不碰频率节点、退出 100% 恢复。
+- **GPU 独立负载感知 + 稳态柔性压频（`SoftUclampCap`）**：结合 GPU 实时频点独立调节 GPU 提频档位；帧率持续锁满且温度 ≥ 37°C 时柔性限制 `top-app/cpu.uclamp.max = 85`（带崩溃 Journal 自动恢复），遇掉帧或外部写入立即解除。
+- **自动温控与 Metamodule 自适应**：按系统指纹自动发现并校验唯一 `thermal_info_config*.json`（保留原厂 `PollingDelay=300s` 日常零唤醒开销、保留 52°C 原厂 CPU/GPU 紧急保护，仅优化温控触发态 `PassiveDelay=5s`），支持 fail-closed 安全隔离；自动适配 Hybrid Mount `magic` 模式并在补装 KernelSU Metamodule 重启后自动解除隔离。
+- **全功能 WebUI（首次打开自动弹窗选语言）**：支持 ReSukiSU / KernelSU 首次进入弹窗选择中/英及其他语言，实时查看 FPS、频率投票、温控状态与最近对局记录，提供温控档位切换（放宽 / 原厂）、单游戏 `fas-rs` 性能模式、自定义 Auto 候选帧率、关键线程护航/稳态压频开关与一键导出诊断日志。
 - **低功耗日常待机**：息屏跳过 `dumpsys activity`，非游戏态 7 项频率投票归零且卸载 eBPF；支持 `/data/app` inotify 去抖事件自动登记新装游戏、对局遥测 `match-history.jsonl` 与日志自动轮转。
 
 ## 当前版本（`main`）
 
-`main` 分支当前为 `0.9.0-preview1`（已通过 Pixel 10 Pro XL Android 17 SDK 37 与 Android 18 Beta 1 DP21 实机验证）：
+`main` 分支当前为 `v0.9.0` 正式版（已通过 Pixel 10 Pro XL Android 17 SDK 37 与 Android 18 Beta 1 DP21 长局实机验证，包体精简至 ~3.5 MB）：
 
 - **Android 17 / 18（SDK 37 & 38）前瞻兼容**：模块安装、温控校验与原生控制器均已支持 SDK 37/38；`libgui.so` 动态 ELF 符号解析实机适配 Android 18 Beta 1 新偏移（`0x16fe10`）。
 - **事件驱动 `poll()` + 30ms Jank 即时唤醒**：`pixel-fas-rs-bridge` 检测到掉帧 Jank 时立刻向管道冲刷快照，`pixel-control` 通过 `poll(pipefd)` 毫秒级唤醒调频；稳态保持 200ms 节流，兼顾响应与功耗。
@@ -50,7 +50,7 @@
 - `0.8.4-thread-elf`：在 0.8.3 的基础上修复 Thermal OTA 重发现、候选配置歧义、游戏包名迁移转义和异常温度保护；以 Android NDK r30 重建原生组件，并通过 Pixel 10 Pro XL Android 17 实机验证。
 - `0.8.2-thread-elf`：线程帧采样器改为从当前 `libgui.so` 动态解析入口和文件偏移，修复系统更新后持续 `samples=0`；解析失败时停用线程后端。源码、构建脚本和 ELF 回归测试位于 `work/guardian-build/`。
 - 通用兼容性构建 `0.8.1-generic`：温控和调度合并为一个模块；安装提示中英双语。
-- 安装时音量上键放宽温控（推荐），音量下键保留原厂温控；10 秒无操作默认放宽。安装前停用独立温控模块。
+- 安装时音量上键放宽温控（推荐），音量下键保留原厂温控；5 秒无操作默认放宽。安装前停用独立温控模块。
 - Encore 目标帧率按游戏配置：WebUI 可选自动、30、60、90、120 FPS；fas-rs 后端默认以自动模式（`target_fps: 0`）结合 `fas-rs-targets.json` 候选档位动态匹配。
 - 新安装的游戏如果出现在上游列表中，会在 APK 安装事件后自动加入。
 - 调度起始频率改为按需模式：GPU 约 512 MHz 起步，FAS 根据持续帧时间不足逐档提升，稳定后逐档回落。
@@ -68,7 +68,7 @@
 
 ## 兼容范围
 
-本模块没有 Pixel 10 Pro XL 专属白名单，也不读取 `ro.product.model`、`ro.product.device`、设备代号或固定系统指纹来拒绝其他 Pixel 10 变体。`encore_pixel_cp41` 只是现有配置目录和模块 ID，为了升级兼容性保留，不代表只支持 CP41/Pro XL。
+本模块针对 **Pixel 10 系列（Tensor G5：`policy0/2/5/7`、`34f00000.gpu0`、`200c0780.dsufreq`、`irm_gmc_freq`）** 设计，不包含 Pixel 10 Pro XL 专属白名单，也不按机型或固定指纹拒绝同系其他变体（Pixel 10 / 10 Pro / 10 Pro XL / 10 Pro Fold）。`encore_pixel_cp41` 仅作为历史配置目录与模块 ID 保留，不兼容 Tensor G3/G4（Pixel 8/9）。
 
 基础调度检查以下条件：
 
@@ -76,7 +76,7 @@
 2. 当前设备为 arm64，且 CPU、GPU 或其他频率域必须通过运行时能力检查；
 3. Thermal JSON 必须通过本机 schema 检查。
 
-集成温控使用 v1.7.2-soc-smooth 的参数（非关键 CPU 皮肤传感器空闲轮询放宽至 10 秒，SOC/EXTREME 保持 5 秒快速响应），按完整系统指纹重新建立 stock 缓存，自动发现唯一的 `thermal_info_config*.json`，并校验虚拟皮肤传感器和冷却设备。SOC 第 4/5 档采用有效离散频率平滑降级，SOC-EXTREME 的阈值与 Ceiling 保持原厂。未知结构会隔离温控 overlay，调度继续运行；若开机后才发现校验失败，温控恢复原厂需要下次重启。
+集成温控基于 v1.7.2-soc-smooth 参数进一步加固：保留原厂空闲 `PollingDelay=300s`（日常待机零额外唤醒），仅将 `VIRTUAL-SKIN-SOC` 与 `VIRTUAL-SKIN-SOC-EXTREME` 的触发态 `PassiveDelay` 调至 5 秒；按完整系统指纹重新建立 stock 缓存，校验虚拟皮肤传感器、冷却设备与温度阈值单调性。SOC 第 4/5 档采用有效离散频率平滑降级，第 6 档（52°C 紧急保护）CPU/GPU 及 `SOC-EXTREME` 全程保持原厂。未知结构会隔离温控 overlay，调度继续运行；若开机后才发现校验失败，温控恢复原厂需要下次重启。
 
 ## 目录结构
 

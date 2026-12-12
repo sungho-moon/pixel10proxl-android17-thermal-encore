@@ -39,7 +39,7 @@
 </template>
 
 <script setup>
-import { ref, onActivated } from 'vue'
+import { ref, computed, onActivated } from 'vue'
 import { useRouter } from 'vue-router'
 import { useEncoreConfigStore } from '@/stores/EncoreConfig'
 import { useI18n } from 'vue-i18n'
@@ -55,32 +55,14 @@ const selectedLevel = ref(3)
 const loaded = ref(false), busy = ref(false), saveError = ref('')
 const radioGroupName = 'log-level-selection-group'
 
-const logLevels = [
-  {
-    value: 0,
-    label: t('log_level_selection.level_0'),
-  },
-  {
-    value: 1,
-    label: t('log_level_selection.level_1'),
-  },
-  {
-    value: 2,
-    label: t('log_level_selection.level_2'),
-  },
-  {
-    value: 3,
-    label: t('log_level_selection.level_3'),
-  },
-  {
-    value: 4,
-    label: t('log_level_selection.level_4'),
-  },
-  {
-    value: 5,
-    label: t('log_level_selection.level_5'),
-  },
-]
+const logLevels = computed(() => [
+  { value: 0, label: t('log_level_selection.level_0') },
+  { value: 1, label: t('log_level_selection.level_1') },
+  { value: 2, label: t('log_level_selection.level_2') },
+  { value: 3, label: t('log_level_selection.level_3') },
+  { value: 4, label: t('log_level_selection.level_4') },
+  { value: 5, label: t('log_level_selection.level_5') },
+])
 
 onActivated(async () => {
   loaded.value = false
